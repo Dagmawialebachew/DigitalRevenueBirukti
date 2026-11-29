@@ -2,11 +2,23 @@ import asyncio
 import json
 import os
 import time
+import uuid
 import asyncpg
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Dict, Any, List
 from config import settings
 
 _JSONB_PRODUCT_FIELDS = ("supported_goals", "chapters", "weekly_split", "exercises", "nutrition_formula")
+ADDIS_ABABA = timezone(timedelta(hours=3), "Africa/Addis_Ababa")
+
+
+def current_checkin_week_start(now: Optional[datetime] = None) -> date:
+    local_now = datetime.now(ADDIS_ABABA) if now is None else now
+    if local_now.tzinfo is None:
+        local_now = local_now.replace(tzinfo=ADDIS_ABABA)
+    else:
+        local_now = local_now.astimezone(ADDIS_ABABA)
+    return local_now.date() - timedelta(days=(local_now.weekday() + 1) % 7)
 
 
 def _decode_product_row(row: Any) -> Dict[str, Any]:
@@ -401,18 +413,88 @@ class Database:
         self,
         athlete_id: int,
         week_number: int,
+        week_start: date,
         weight_kg: float,
         workouts_completed: int,
         notes: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        query = """
-        INSERT INTO athlete_checkins (athlete_id, week_number, weight_kg, workouts_completed, notes)
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING *;
-        """
+    ) -> Optional[Dict[str, Any]]:
         async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(query, athlete_id, week_number, weight_kg, workouts_completed, notes)
-            return dict(row)
+            async with conn.transaction():
+                claimed_week = await conn.fetchval(
+                    """
+                    INSERT INTO athlete_checkin_weeks (athlete_id, week_start)
+                    VALUES ($1, $2)
+                    ON CONFLICT (athlete_id, week_start) DO NOTHING
+                    RETURNING TRUE;
+                    """,
+                    athlete_id,
+                    week_start,
+                )
+                if not claimed_week:
+                    return None
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO athlete_checkins (athlete_id, week_number, weight_kg, workouts_completed, notes)
+                    VALUES ($1, $2, $3, $4, $5)
+                    RETURNING *;
+                    """,
+                    athlete_id,
+                    week_number,
+                    weight_kg,
+                    workouts_completed,
+                    notes,
+                )
+                return dict(row)
+
+    async def has_checkin_for_week(self, athlete_id: int, week_start: date) -> bool:
+        async with self.pool.acquire() as conn:
+            return await conn.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM athlete_checkin_weeks WHERE athlete_id = $1 AND week_start = $2);",
+                athlete_id,
+                week_start,
+            )
+
+    async def claim_checkin_reminder(self, athlete_id: int, week_start: date) -> Optional[uuid.UUID]:
+        claim_token = uuid.uuid4()
+        async with self.pool.acquire() as conn:
+            return await conn.fetchval(
+                """
+                INSERT INTO weekly_checkin_reminders (athlete_id, week_start, claim_token)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (athlete_id, week_start) DO UPDATE
+                SET claim_token = EXCLUDED.claim_token, claimed_at = CURRENT_TIMESTAMP
+                WHERE weekly_checkin_reminders.sent_at IS NULL
+                  AND weekly_checkin_reminders.claimed_at < CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                RETURNING claim_token;
+                """,
+                athlete_id,
+                week_start,
+                claim_token,
+            )
+
+    async def mark_checkin_reminder_sent(self, athlete_id: int, week_start: date, claim_token: uuid.UUID):
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE weekly_checkin_reminders SET sent_at = CURRENT_TIMESTAMP
+                WHERE athlete_id = $1 AND week_start = $2 AND claim_token = $3;
+                """,
+                athlete_id,
+                week_start,
+                claim_token,
+            )
+
+    async def release_checkin_reminder(self, athlete_id: int, week_start: date, claim_token: uuid.UUID):
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                DELETE FROM weekly_checkin_reminders
+                WHERE athlete_id = $1 AND week_start = $2 AND claim_token = $3 AND sent_at IS NULL;
+                """,
+                athlete_id,
+                week_start,
+                claim_token,
+            )
 
     async def get_athlete_checkins(self, athlete_id: int) -> List[Dict[str, Any]]:
         query = """

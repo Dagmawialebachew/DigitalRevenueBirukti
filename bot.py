@@ -14,7 +14,7 @@ from handlers.payment import router as payment_router
 from handlers.admin import router as admin_router
 from middlewares.anti_spam import AntiSpamMiddleware
 from middlewares.error_handler import global_error_handler
-from services.recovery import recovery_scheduler_loop
+from services.recovery import recovery_scheduler_loop, sunday_checkin_scheduler_loop
 
 logging.basicConfig(
     level=logging.INFO,
@@ -78,6 +78,7 @@ def create_app() -> web.Application:
         await db.connect()
 
         app_instance["recovery_task"] = asyncio.create_task(recovery_scheduler_loop(bot))
+        app_instance["checkin_task"] = asyncio.create_task(sunday_checkin_scheduler_loop(bot))
 
         if webhook_base:
             webhook_target = f"{webhook_base.rstrip('/')}/webhook"
@@ -95,6 +96,8 @@ def create_app() -> web.Application:
         logger.info("Shutting down bot & closing resources...")
         if "recovery_task" in app_instance:
             app_instance["recovery_task"].cancel()
+        if "checkin_task" in app_instance:
+            app_instance["checkin_task"].cancel()
         if "polling_task" in app_instance:
             try:
                 await dp.stop_polling()

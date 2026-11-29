@@ -15,10 +15,11 @@ from aiogram.types import Message, CallbackQuery, FSInputFile, InputMediaPhoto
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from config import settings
-from database.db import db
+from database.db import current_checkin_week_start, db
 from keyboards.user_kb import (
     get_user_main_menu,
     get_support_keyboard,
+    get_about_payment_keyboard,
     get_gender_keyboard,
     get_age_keyboard,
     get_weight_keyboard,
@@ -32,6 +33,7 @@ from keyboards.user_kb import (
     get_resume_keyboard,
 )
 from services.diagnostics import generate_athlete_diagnostic_card
+from services.deliverer import deliver_workout_program
 from utils.tg_helpers import (
     safe_answer,
     safe_delete,
@@ -199,6 +201,15 @@ def get_optimized_welcome_photos() -> list[str]:
     return resolved
 
 
+def _build_welcome_text() -> str:
+    return (
+        "ሰላም! <b>ብሩክታዊት ፍቅሬ</b> ነኝ፣ ISSA-certified አሰልጣኝ (4+ ዓመት ልምድ፣ ከ <b>140K+</b> በላይ ቤተሰቦች) 🏋️‍♀️✨\n\n"
+        "ብዙ ሰዎች ጂም ገብተው ቢለፉም ለውጥ የማያዩት ሰነፍ ሆነው ሳይሆን፣ ያለ ግልጽ እቅድ ስለሚሰሩ እና "
+        "ለሰውነታቸው የማይሆን መንገድ ስለሚሞክሩ ነው።\n\n"
+        "የእኔ ስራ በመስታወት እና በልብስ የሚታይ እውነተኛ ለውጥ እንድታመጡ መምራት ነው፣ Fat Loss ይሁን Booty ወይም Muscle Gain።"
+    )
+
+
 # ---------------------------------------------------------
 # Core Helper: Start New Visitor Onboarding Flow (Instant Cached Media)
 # ---------------------------------------------------------
@@ -208,10 +219,7 @@ async def start_new_visitor_flow(message: Message, bot: Bot):
     fire_typing(bot, chat_id)
 
     caption = (
-        "ሰላም! <b>ብሩክታዊት ፍቅሬ</b> ነኝ፣ ISSA-certified አሰልጣኝ (4+ ዓመት ልምድ፣ ከ <b>140K+</b> በላይ ቤተሰቦች) 🏋️‍♀️✨\n\n"
-        "ብዙ ሰዎች ጂም ገብተው ቢለፉም ለውጥ የማያዩት ሰነፍ ሆነው ሳይሆን፣ ያለ ግልጽ እቅድ ስለሚሰሩ እና "
-        "ለሰውነታቸው የማይሆን መንገድ ስለሚሞክሩ ነው።\n\n"
-        "የእኔ ስራ በመስታወት እና በልብስ የሚታይ እውነተኛ ለውጥ እንድታመጡ መምራት ነው፣ Fat Loss ይሁን Booty ወይም Muscle Gain።\n\n"
+        f"{_build_welcome_text()}\n\n"
         "ለሰውነታችሁ የሚሄድ የ <b>8 ሳምንት ፕላን</b> እንድናወጣ፣ 5 አጫጭር ጥያቄዎችን እንመልስ 👇"
     )
 
@@ -891,16 +899,26 @@ async def handle_commitment(callback: CallbackQuery, state: FSMContext, bot: Bot
 # ---------------------------------------------------------
 # Stage 2: Dedicated Payment Page (When clicking "💳 ክፍያ ፈጽም")
 # ---------------------------------------------------------
-@router.callback_query(F.data == "open_payment_page")
+@router.callback_query(F.data.in_({"open_payment_page", "about_payment"}))
 async def handle_open_payment_page(callback: CallbackQuery, state: FSMContext, bot: Bot):
-    asyncio.create_task(safe_answer(callback))
-    asyncio.create_task(safe_delete(callback.message))
+    await safe_answer(callback)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
 
     user_id = callback.from_user.id
     chat_id = callback.message.chat.id
     athlete = await db.get_athlete(user_id)
 
-    if not await _ensure_onboarding_fields(
+    if callback.data == "about_payment":
+        if not athlete:
+            athlete = await db.upsert_athlete(
+                user_id,
+                callback.from_user.full_name or "አባል",
+                callback.from_user.username,
+            )
+    elif not await _ensure_onboarding_fields(
         chat_id, user_id, athlete, ("gender", "weight_kg", "primary_goal", "days_per_week"), bot, state
     ):
         return
@@ -949,6 +967,28 @@ async def handle_buy_now(callback: CallbackQuery, state: FSMContext, bot: Bot):
     pay_text = _build_payment_page_text(is_female, sku)
     payment_kb = get_payment_action_keyboard(settings.CBE_ACCOUNT, settings.BOA_ACCOUNT)
     await bot.send_message(chat_id, pay_text, parse_mode="HTML", reply_markup=payment_kb)
+
+
+@router.callback_query(F.data == "plan:send_pdf")
+async def handle_resend_plan(callback: CallbackQuery, bot: Bot):
+    await safe_answer(callback)
+    await safe_delete(callback.message)
+
+    user_id = callback.from_user.id
+    async with db.pool.acquire() as conn:
+        order = await conn.fetchrow(
+            "SELECT order_id FROM orders WHERE athlete_id = $1 AND status IN ('VERIFIED', 'DELIVERED') "
+            "ORDER BY created_at DESC LIMIT 1;",
+            user_id,
+        )
+
+    if not order:
+        await bot.send_message(user_id, "የተከፈተ ፕላን አልተገኘም። እባክዎ ክፍያውን አስቀድመው ያረጋግጡ።")
+        return
+
+    sent = await deliver_workout_program(bot, user_id, order["order_id"], resend=True)
+    if not sent:
+        await bot.send_message(user_id, "PDF አሁን መላክ አልተቻለም። እባክዎ ቆይተው እንደገና ይሞክሩ።")
 
 
 # ---------------------------------------------------------
@@ -1131,16 +1171,18 @@ async def route_menu_action(message: Message, text: str, bot: Bot = None):
             )
 
     elif "ስለ ብሩክቲ" in text:
-        handle = html.escape(settings.CREATOR_HANDLE)
-        support = html.escape(settings.SUPPORT_BOT_USERNAME)
         about_text = (
-            "ℹ️ <b>ስለ Coach Biruktawit Fikre</b>\n\n"
-            "ሰላም! ብሩክታዊት ፍቅሬ ነኝ፣ ISSA-certified የአካል ብቃት አሰልጣኝ።\n\n"
-            "ዋናው ስራዬ ለሴቶች ዳሌና መቀመጫን ማሳደግ፣ ወገብን ማጥበብና ስብ መቀነስ ሲሆን፣ "
-            "ለወንዶች ደግሞ የጡንቻ ግንባታና ቦርጭን የማጥፋት ተግባራዊ የ 8-ሳምንት ፕላኖችን ማዘጋጀት ነው።\n\n"
-            f"📩 ቀጥታ Support: @{support} ({handle})"
+            f"{_build_welcome_text()}\n\n"
+            "ለግል የተዘጋጀ የ8 ሳምንት እቅድ የጂም ስራሽን እና የምግብ ምርጫሽን በግልጽ መንገድ ያስቀምጣል። "
+            "በየሳምንቱ እድገትሽን ትመዘግቢያለሽ፣ እና በጂም ምን እንደምትሰሪ ግራ አትጋቢም።\n\n"
+            "የአንቺን እቅድ ለመክፈት ከታች ያለውን ቁልፍ ተጫኚ።"
+            if is_female else
+            f"{_build_welcome_text()}\n\n"
+            "ለግል የተዘጋጀ የ8 ሳምንት እቅድ የጂም ስራህን እና የምግብ ምርጫህን በግልጽ መንገድ ያስቀምጣል። "
+            "በየሳምንቱ እድገትህን ትመዘግባለህ፣ እና በጂም ምን እንደምትሰራ ግራ አትጋባም።\n\n"
+            "የአንተን እቅድ ለመክፈት ከታች ያለውን ቁልፍ ተጫን።"
         )
-        await message.answer(about_text, parse_mode="HTML", reply_markup=get_support_keyboard())
+        await message.answer(about_text, parse_mode="HTML", reply_markup=get_about_payment_keyboard())
 
 
 # ---------------------------------------------------------
@@ -1153,6 +1195,14 @@ async def handle_start_checkin(callback: CallbackQuery, state: FSMContext):
     user_id = callback.from_user.id
     athlete = await db.get_athlete(user_id)
     is_female = bool(athlete and athlete.get("gender") == "FEMALE")
+    if await db.has_checkin_for_week(user_id, current_checkin_week_start()):
+        done_text = (
+            "የዚህ ሳምንት Check-in አስቀድመሽ ተመዝግቧል። በሚቀጥለው እሁድ እንገናኝ! ✅"
+            if is_female else
+            "የዚህ ሳምንት Check-in አስቀድመህ ተመዝግቧል። በሚቀጥለው እሁድ እንገናኝ! ✅"
+        )
+        await callback.message.answer(done_text, parse_mode="HTML")
+        return
 
     if is_female:
         prompt_weight_text = (
@@ -1203,7 +1253,7 @@ async def handle_checkin_weight(message: Message, state: FSMContext, bot: Bot):
 
 
 @router.callback_query(CheckinFSM.workouts, F.data.startswith("chk_days:"))
-async def handle_checkin_days(callback: CallbackQuery, state: FSMContext):
+async def handle_checkin_days(callback: CallbackQuery, state: FSMContext, bot: Bot):
     asyncio.create_task(safe_answer(callback, "Check-in ተመዝግቧል!"))
     asyncio.create_task(safe_delete(callback.message))
 
@@ -1227,12 +1277,19 @@ async def handle_checkin_days(callback: CallbackQuery, state: FSMContext):
     start_w = float((athlete or {}).get("weight_kg") or weight)
     next_week = (last_checkin["week_number"] + 1) if last_checkin else 1
 
-    await db.record_checkin(
+    saved_checkin = await db.record_checkin(
         athlete_id=user_id,
         week_number=next_week,
+        week_start=current_checkin_week_start(),
         weight_kg=weight,
         workouts_completed=workouts,
     )
+    if not saved_checkin:
+        duplicate_text = (
+            "የዚህ ሳምንት Check-in አስቀድሞ ተመዝግቧል። በሚቀጥለው እሁድ እንገናኝ! ✅"
+        )
+        await callback.message.answer(duplicate_text, parse_mode="HTML", reply_markup=get_user_main_menu())
+        return
 
     delta = round(weight - start_w, 1)
     delta_str = f"{'+' if delta > 0 else ''}{delta} kg ከመነሻ"
@@ -1252,6 +1309,23 @@ async def handle_checkin_days(callback: CallbackQuery, state: FSMContext):
             "ወጥ ሆነህ ቀጥል፣ ሚዛን ላይ ብቻ አትጨነቅ፣ በልብስህና በመስታወት የሚታየውን ለውጥም ተከታተል 💪🔥"
         )
     await callback.message.answer(congrats_text, parse_mode="HTML", reply_markup=get_user_main_menu())
+
+    admin_targets = list(dict.fromkeys(
+        ([settings.ADMIN_NEWUSER_GID] if settings.ADMIN_NEWUSER_GID else []) + settings.admin_ids_list
+    ))
+    admin_text = (
+        "📝 <b>Weekly Check-in received</b>\n\n"
+        f"👤 <b>Member:</b> {html.escape(athlete.get('full_name') or callback.from_user.full_name or 'አባል')}\n"
+        f"🆔 <b>Telegram ID:</b> <code>{user_id}</code>\n"
+        f"📅 <b>Week:</b> <code>{next_week}</code>\n"
+        f"⚖️ <b>Weight:</b> <code>{weight} kg</code>\n"
+        f"🏋️ <b>Workouts:</b> <code>{workouts} days</code>"
+    )
+    for admin_chat_id in admin_targets:
+        try:
+            await bot.send_message(admin_chat_id, admin_text, parse_mode="HTML")
+        except Exception as e:
+            logger.warning("Failed sending check-in notification to admin %s: %s", admin_chat_id, e)
 
 
 @router.callback_query(F.data == "checkin:history")

@@ -489,10 +489,7 @@ async def handle_admin_approve(callback: CallbackQuery, bot: Bot):
     base_caption = html.escape(callback.message.caption or "")
     status_update = (
         f"{base_caption}\n\n"
-        f"✅ <b>APPROVED by {actor_name}</b>\n"
-        f"📊 Sale #: <code>{payout_info['sale_number']}</code> ({html.escape(payout_info['tier'])})\n"
-        f"👩‍💼 Biruktawit Share: <code>{payout_info['creator_share']} ETB</code>\n"
-        f"💻 Platform Share: <code>{payout_info['platform_share']} ETB</code>"
+        f"✅ <b>APPROVED by {actor_name}</b>"
     )
     try:
         await callback.message.edit_caption(caption=status_update, parse_mode="HTML", reply_markup=None)

@@ -35,6 +35,13 @@ def get_support_keyboard() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+def get_about_payment_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="💳 የ8 ሳምንት ፕላኔን ክፈት", callback_data="about_payment", style="success")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
 # -------------------------------------------------------------
 # Onboarding Inline Keyboards (Compact Mobile-Friendly Buttons)
 # -------------------------------------------------------------
@@ -129,9 +136,10 @@ def get_payment_action_keyboard(cbe_acc: str, boa_acc: str) -> InlineKeyboardMar
 def get_athlete_plan_keyboard(has_active_order: bool) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if has_active_order:
+        builder.button(text="📘 የ8ሳምንት እቅዴ", callback_data="plan:send_pdf", style="success")
         builder.button(text="📝 ሳምንታዊ Check-in", callback_data="checkin:new", style="success")
         builder.button(text="📊 የኔ Record", callback_data="checkin:history")
-        builder.adjust(2)
+        builder.adjust(2, 1)
     else:
         builder.button(text="🔥 8-ሳምንቱን ልጀምር", callback_data="buy_now", style="success")
         builder.adjust(1)
@@ -145,6 +153,13 @@ def get_checkin_workouts_keyboard() -> InlineKeyboardMarkup:
     builder.button(text="4 ቀን", callback_data="chk_days:4")
     builder.button(text="5+ ቀን", callback_data="chk_days:5")
     builder.adjust(2, 2)
+    return builder.as_markup()
+
+
+def get_sunday_checkin_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="📝 የሳምንቱን Check-in አስገባ", callback_data="checkin:new", style="success")
+    builder.adjust(1)
     return builder.as_markup()
 
 

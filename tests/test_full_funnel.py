@@ -27,6 +27,7 @@ from keyboards.user_kb import (
     get_goal_keyboard,
     get_offer_cta_keyboard,
     get_payment_action_keyboard,
+    get_about_payment_keyboard,
     get_athlete_plan_keyboard,
     get_resume_keyboard,
 )
@@ -128,6 +129,15 @@ def test_keyboards_and_support():
     assert any(b.url == f"https://t.me/{settings.SUPPORT_BOT_USERNAME}" for b in sup_btns)
     assert "coachbiruktawitsupportbot" in sup_btns[0].url
 
+    about_kb = get_about_payment_keyboard()
+    assert about_kb.inline_keyboard[0][0].callback_data == "about_payment"
+
+    member_kb = get_athlete_plan_keyboard(has_active_order=True)
+    assert [[button.callback_data for button in row] for row in member_kb.inline_keyboard] == [
+        ["plan:send_pdf", "checkin:new"],
+        ["checkin:history"],
+    ]
+
     fem_goals = get_goal_keyboard(True)
     fem_texts = [b.text for row in fem_goals.inline_keyboard for b in row]
     assert any("Booty & Curves" in t for t in fem_texts)
@@ -183,6 +193,7 @@ def test_router_handlers_and_hygiene():
     cb_names = {h.callback.__name__ for h in onboarding_router.callback_query.handlers}
     assert "handle_buy_now" in cb_names
     assert "handle_open_payment_page" in cb_names
+    assert "handle_resend_plan" in cb_names
     assert "handle_checkin_history" in cb_names
     assert "handle_commitment" in cb_names
 
@@ -211,6 +222,10 @@ def test_router_handlers_and_hygiene():
         assert "እርስዎ" not in src or rel == "handlers/payment.py", f"Formal እርስዎ leaked into {rel}"
         assert "አትሌት" not in src, f"Forbidden አትሌት leaked into {rel}"
         assert "—" not in src, f"Forbidden em-dash leaked into {rel}"
+
+    admin_source = open(os.path.join(BASE_DIR, "handlers/admin.py"), "r", encoding="utf-8").read()
+    assert "Biruktawit Share:" not in admin_source
+    assert "Platform Share:" not in admin_source
 
     import ast
     tg_methods = {"answer", "send_message", "send_photo", "send_document", "edit_text", "edit_caption", "delete"}
@@ -372,6 +387,27 @@ def test_missing_athlete_recovery():
     print("✅ Test 10: Missing-profile warm Birukti apology & step re-ask passed.")
 
 
+def test_sunday_checkin_schedule_boundaries():
+    from datetime import datetime, timedelta, timezone
+    from database.db import current_checkin_week_start
+    from services.recovery import run_sunday_checkin_reminders
+
+    addis_ababa = timezone(timedelta(hours=3))
+    sunday_before_schedule = datetime(2026, 11, 29, 8, 59, tzinfo=addis_ababa)
+    monday = datetime(2026, 11, 30, 10, 0, tzinfo=addis_ababa)
+    assert str(current_checkin_week_start(sunday_before_schedule)) == "2026-11-29"
+    assert str(current_checkin_week_start(monday)) == "2026-11-29"
+
+    async def _run():
+        bot = MagicMock()
+        assert await run_sunday_checkin_reminders(bot, sunday_before_schedule) == 0
+        assert await run_sunday_checkin_reminders(bot, monday) == 0
+        bot.send_message.assert_not_called()
+
+    asyncio.run(_run())
+    print("✅ Test 11: Addis Ababa Sunday check-in schedule boundaries passed.")
+
+
 if __name__ == "__main__":
     print("Running Full Funnel & Optimization Integration Tests...")
     test_onboarding_extraction()
@@ -384,4 +420,5 @@ if __name__ == "__main__":
     test_error_boundary_and_suppression()
     test_anti_spam_middleware()
     test_missing_athlete_recovery()
-    print("\n🎉 ALL 10 INTEGRATION SUITES PASSED CLEANLY!")
+    test_sunday_checkin_schedule_boundaries()
+    print("\n🎉 ALL 11 INTEGRATION SUITES PASSED CLEANLY!")

@@ -64,7 +64,7 @@ def resolve_sku_pdf_path(sku: str, db_pdf_path: str = "") -> str:
     return ""
 
 
-async def deliver_workout_program(bot: Bot, athlete_id: int, order_id: str) -> bool:
+async def deliver_workout_program(bot: Bot, athlete_id: int, order_id: str, resend: bool = False) -> bool:
     """
     Sends the 8-week workout program PDF directly to the member.
     Uses HTML formatting and strictly personalized Birukti copy.
@@ -85,11 +85,22 @@ async def deliver_workout_program(bot: Bot, athlete_id: int, order_id: str) -> b
         page_count = int((product or {}).get("page_count") or 20)
         prog_title = html.escape(format_plan_name(sku, (product or {}).get("title_am")))
         handle = html.escape(settings.CREATOR_HANDLE)
+        athlete_name = html.escape((athlete or {}).get("full_name") or ("ቆንጆዬ" if is_female else "ወንድሜ"))
 
         pdf_file = resolve_sku_pdf_path(sku, db_pdf_path)
 
         if not cached_file_id and not pdf_file:
-            if is_female:
+            if resend and is_female:
+                fallback_text = (
+                    f"ሰላም {athlete_name}! ፕላንሽን እንደገና ልልክልሽ ነው።\n\n"
+                    f"የ8 ሳምንት እቅድሽ፣ <b>{prog_title}</b> የPDF ፋይሉ አሁን አልተገኘም። እባክሽ በኋላ እንደገና ሞክሪ።"
+                )
+            elif resend:
+                fallback_text = (
+                    f"ሰላም {athlete_name}! ፕላንህን እንደገና ልልክልህ ነው።\n\n"
+                    f"የ8 ሳምንት እቅድህ፣ <b>{prog_title}</b> የPDF ፋይሉ አሁን አልተገኘም። እባክህ በኋላ እንደገና ሞክር።"
+                )
+            elif is_female:
                 fallback_text = (
                     "🎉 <b>እንኳን ደስ አለሽ ቆንጆዬ! ክፍያሽ ተረጋግጧል።</b>\n\n"
                     f"የመረጥሽው ፕላን: <b>{prog_title}</b>\n\n"
@@ -104,7 +115,17 @@ async def deliver_workout_program(bot: Bot, athlete_id: int, order_id: str) -> b
             await bot.send_message(athlete_id, fallback_text, parse_mode="HTML")
             return True
 
-        if is_female:
+        if resend and is_female:
+            caption = (
+                f"👋 <b>{athlete_name} ፕላንሽን እንደገና ልኬልሻለሁ!</b>\n\n"
+                f"የ8 ሳምንት እቅድሽ፣ <b>{prog_title}</b> ከታች አለ። በስልክሽ ላይ አስቀምጠሽ የዛሬውን ልምምድ ተከተዪ 💪"
+            )
+        elif resend:
+            caption = (
+                f"👋 <b>{athlete_name} ፕላንህን እንደገና ልኬልሃለሁ!</b>\n\n"
+                f"የ8 ሳምንት እቅድህ፣ <b>{prog_title}</b> ከታች አለ። በስልክህ ላይ አስቀምጠህ የዛሬውን ልምምድ ተከተል 💪"
+            )
+        elif is_female:
             caption = (
                 "🎉 <b>እንኳን ደስ አለሽ ቆንጆዬ! ክፍያሽ ተረጋግጧል።</b>\n\n"
                 f"ባለ {page_count} ገጹ የ 8-ሳምንት ፕላንሽ፣ <b>{prog_title}</b> ይሄው ደርሶሻል ✨\n\n"

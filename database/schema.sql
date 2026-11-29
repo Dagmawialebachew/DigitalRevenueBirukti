@@ -82,6 +82,21 @@ CREATE TABLE IF NOT EXISTS athlete_checkins (
     logged_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS athlete_checkin_weeks (
+    athlete_id BIGINT NOT NULL REFERENCES athletes(telegram_id),
+    week_start DATE NOT NULL,
+    PRIMARY KEY (athlete_id, week_start)
+);
+
+CREATE TABLE IF NOT EXISTS weekly_checkin_reminders (
+    athlete_id BIGINT NOT NULL REFERENCES athletes(telegram_id),
+    week_start DATE NOT NULL,
+    claim_token UUID NOT NULL,
+    claimed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sent_at TIMESTAMP WITH TIME ZONE,
+    PRIMARY KEY (athlete_id, week_start)
+);
+
 -- Indexes for fast queries
 CREATE INDEX IF NOT EXISTS idx_athletes_state ON athletes(onboarding_state);
 CREATE INDEX IF NOT EXISTS idx_orders_athlete ON orders(athlete_id);
