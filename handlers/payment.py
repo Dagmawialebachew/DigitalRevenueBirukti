@@ -134,11 +134,10 @@ async def process_receipt_submission(
 
     safe_name = html.escape(full_name)
     safe_uname = f"@{html.escape(username)}" if username else "N/A"
-    header_tag = "UPDATED PAYMENT SLIP" if is_update else "NEW PAYMENT SLIP SUBMITTED"
     safe_plan = html.escape(format_plan_name(sku))
 
     admin_caption = (
-        f"🔔 <b>{header_tag} // {html.escape(order_id)}</b>\n\n"
+        f"💸💲 <b>Money In</b>\n\n"
         f"👤 <b>Member:</b> {safe_name} ({safe_uname})\n"
         f"🆔 <b>Telegram ID:</b> <code>{user_id}</code>\n"
         f"📦 <b>Program:</b> {safe_plan}\n"

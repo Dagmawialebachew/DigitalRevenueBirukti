@@ -8,7 +8,10 @@ echo.
 cd /d "%~dp0"
 
 set "PYTHONUNBUFFERED=1"
-set "PYTHON_EXE=C:\Users\kiruk\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\python.exe"
+set "PYTHON_EXE=C:\Users\kiruk\AppData\Local\Python\pythoncore-3.15-64\python.exe"
+if not exist "%PYTHON_EXE%" (
+    set "PYTHON_EXE=C:\Users\kiruk\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\python.exe"
+)
 if not exist "%PYTHON_EXE%" (
     set "PYTHON_EXE=python"
 )

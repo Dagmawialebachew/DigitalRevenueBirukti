@@ -6,18 +6,10 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE_DIR)
 
 from config import settings
+from database.catalog_data import CATALOG_PROGRAMS
 from services.deliverer import resolve_sku_pdf_path
 
-CORE_SKUS = [
-    ("BF-F-BC-3X", "BF_8W_F_Booty_3x.pdf"),
-    ("BF-F-BC-4X", "BF_8W_F_Booty_4x.pdf"),
-    ("BF-F-FL-3X", "BF_8W_F_FatLoss_3x.pdf"),
-    ("BF-F-FL-4X", "BF_8W_F_FatLoss_4x.pdf"),
-    ("BF-M-MG-3X", "BF_8W_M_Hypertrophy_3x.pdf"),
-    ("BF-M-MG-4X", "BF_8W_M_Hypertrophy_4x.pdf"),
-    ("BF-M-FL-3X", "BF_8W_M_FatLoss_3x.pdf"),
-    ("BF-M-FL-4X", "BF_8W_M_FatLoss_4x.pdf"),
-]
+CORE_SKUS = [(item["sku"], os.path.basename(item["pdf_path"])) for item in CATALOG_PROGRAMS]
 
 
 def main():

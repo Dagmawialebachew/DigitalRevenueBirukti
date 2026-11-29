@@ -133,7 +133,7 @@ def _build_products_inline_keyboard(rows: list):
     builder = InlineKeyboardBuilder()
     for r in rows:
         sku = r["sku"]
-        plan_name = format_plan_name(sku, r.get("title"))
+        plan_name = r.get("title_am") or format_plan_name(sku, r.get("title"))
         builder.button(text=f"📘 {plan_name}", callback_data=f"adm_prod:{sku}")
     builder.adjust(1)
     return builder.as_markup()
@@ -291,8 +291,7 @@ async def inspect_single_payment(callback: CallbackQuery, bot: Bot):
 # ---------------------------------------------------------
 @router.message(F.text == "📦 Products", F.from_user.id.in_(settings.admin_ids_list))
 async def handle_admin_btn_products(message: Message):
-    async with db.pool.acquire() as conn:
-        rows = await conn.fetch("SELECT sku, title FROM workout_catalog WHERE is_active = TRUE ORDER BY sku;")
+    rows = await db.list_active_products()
 
     if not rows:
         await message.answer("📦 No active products found.")
@@ -313,25 +312,62 @@ async def callback_view_product_detail(callback: CallbackQuery):
     await safe_answer(callback)
 
     sku = callback.data.split(":", 1)[1]
-    plan_name = html.escape(format_plan_name(sku))
+    product = await db.get_product(sku)
+    plan_name = html.escape((product or {}).get("title_am") or format_plan_name(sku))
     audience, freq, goal_amh, focus_desc = _PRODUCT_DETAILS_MAP.get(
         sku,
         ("All Members", "3-4 Days / Week", "Custom Fitness Plan", "Structured 8-week gym protocol"),
     )
 
-    detail_text = (
-        f"📘 <b>{plan_name}</b>\n"
-        "━━━━━━━━━━━━━━━━\n"
-        f"👤 <b>Audience:</b> {html.escape(audience)}\n"
-        f"📅 <b>Schedule:</b> {html.escape(freq)}\n"
-        f"🎯 <b>Goal:</b> {html.escape(goal_amh)}\n"
-        f"💰 <b>Price:</b> <code>{settings.DEFAULT_PRICE_ETB} ETB</code>\n\n"
-        "<b>What This 20-Page Manual Contains:</b>\n"
-        f"• {html.escape(focus_desc)}\n"
-        "• Chapter 1: Foundation Rules &amp; Form Over Weight\n"
-        "• Chapter 2: Warm-up, Mobility, Daily Workouts + CLICK HERE Video Demos + 1-2 RIR\n"
-        "• Chapter 3: Calorie &amp; Protein Math + Ethiopian Smart Food Swaps + Recovery &amp; Sunday Tracker"
-    )
+    if product:
+        audience = "👩 Female (Women)" if product.get("gender") == "FEMALE" else "👨 Male (Men)"
+        freq = f"{product.get('days_per_week', 4)} Days / Week"
+        subtitle = product.get("subtitle_am") or goal_amh
+        desc = product.get("description_am") or focus_desc
+        pages = int(product.get("page_count") or 20)
+        price_etb = int(product.get("price_etb") or settings.DEFAULT_PRICE_ETB)
+        split_days = product.get("weekly_split") or []
+        ex_days = (product.get("exercises") or {}).get("days") or []
+        total_ex = sum(len(d.get("items") or []) for d in ex_days)
+        warmup_cnt = len((product.get("exercises") or {}).get("warmup") or [])
+        formula = product.get("nutrition_formula") or {}
+        fid_ready = "✅ Cached in Telegram" if product.get("telegram_file_id") else "⏳ Uploads on 1st approval"
+
+        split_lines = "\n".join(
+            f"  • {html.escape(str(d.get('day', '')))}: {html.escape(str(d.get('workout', '')))}"
+            for d in split_days[:5]
+        )
+        nut_line = (
+            f"×{formula.get('maint_mult', 30)} kcal ({formula.get('kcal_delta', 0):+d}) | "
+            f"{formula.get('protein_min_mult', 1.6)}-{formula.get('protein_max_mult', 2.0)}g/kg | "
+            f"💧 {formula.get('water_liters', '2.5 - 3.0L')}"
+            if formula else "Custom Calorie & Protein Guide"
+        )
+
+        detail_text = (
+            f"📘 <b>{plan_name}</b>\n"
+            "━━━━━━━━━━━━━━━━\n"
+            f"👤 <b>Audience:</b> {html.escape(audience)}\n"
+            f"📅 <b>Schedule:</b> {html.escape(freq)}\n"
+            f"🎯 <b>Goal Focus:</b> {html.escape(subtitle)}\n"
+            f"📄 <b>Manual:</b> <code>{pages} pages</code> | <b>Price:</b> <code>{price_etb} ETB</code>\n"
+            f"🏋️ <b>Program Size:</b> {warmup_cnt} Warm-up + {total_ex} Exercises ({len(ex_days)} training days)\n"
+            f"🥗 <b>Formula:</b> <code>{html.escape(nut_line)}</code>\n"
+            f"🚀 <b>Instant Delivery:</b> {fid_ready}\n\n"
+            f"<b>Summary:</b>\n{html.escape(desc)}\n\n"
+            f"<b>Weekly Structure (Mon-Fri):</b>\n{split_lines}"
+        )
+    else:
+        detail_text = (
+            f"📘 <b>{plan_name}</b>\n"
+            "━━━━━━━━━━━━━━━━\n"
+            f"👤 <b>Audience:</b> {html.escape(audience)}\n"
+            f"📅 <b>Schedule:</b> {html.escape(freq)}\n"
+            f"🎯 <b>Goal:</b> {html.escape(goal_amh)}\n"
+            f"💰 <b>Price:</b> <code>{settings.DEFAULT_PRICE_ETB} ETB</code>\n\n"
+            f"• {html.escape(focus_desc)}"
+        )
+
     kb = InlineKeyboardBuilder()
     kb.button(text="🔙 Back to Products", callback_data="adm_products_list")
     await callback.message.edit_text(detail_text, parse_mode="HTML", reply_markup=kb.as_markup())
@@ -344,8 +380,7 @@ async def callback_products_list(callback: CallbackQuery):
         return
     await safe_answer(callback)
 
-    async with db.pool.acquire() as conn:
-        rows = await conn.fetch("SELECT sku, title FROM workout_catalog WHERE is_active = TRUE ORDER BY sku;")
+    rows = await db.list_active_products()
 
     text = (
         "📦 <b>ACTIVE 8-WEEK PRODUCTS</b>\n\n"

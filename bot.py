@@ -12,6 +12,7 @@ from database.db import db
 from handlers.onboarding import router as onboarding_router
 from handlers.payment import router as payment_router
 from handlers.admin import router as admin_router
+from middlewares.anti_spam import AntiSpamMiddleware
 from middlewares.error_handler import global_error_handler
 from services.recovery import recovery_scheduler_loop
 
@@ -52,7 +53,10 @@ def create_app() -> web.Application:
     bot = Bot(token=settings.BOT_TOKEN)
     dp = Dispatcher(storage=MemoryStorage())
 
-    # Global error boundary (catches exceptions from ALL child routers & forwards to error group)
+    # Global error boundary & anti-spam double-tap lock (outer middleware runs before all routers)
+    anti_spam = AntiSpamMiddleware()
+    dp.message.outer_middleware(anti_spam)
+    dp.callback_query.outer_middleware(anti_spam)
     dp.error.register(global_error_handler)
 
     # Register Routers (onboarding_router last because it owns the catch-all inquiry forwarder)

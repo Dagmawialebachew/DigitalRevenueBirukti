@@ -23,11 +23,22 @@ CREATE TABLE IF NOT EXISTS athletes (
 CREATE TABLE IF NOT EXISTS workout_catalog (
     sku VARCHAR(30) PRIMARY KEY,
     title TEXT NOT NULL,
+    title_am TEXT NOT NULL DEFAULT '',
+    subtitle_am TEXT DEFAULT '',
+    description_am TEXT DEFAULT '',
     gender VARCHAR(10) NOT NULL,
     goal VARCHAR(30) NOT NULL,
+    supported_goals JSONB NOT NULL DEFAULT '[]'::jsonb,
     days_per_week INT NOT NULL,
     price_etb INT NOT NULL DEFAULT 950,
+    page_count INT NOT NULL DEFAULT 20,
+    level TEXT NOT NULL DEFAULT 'ጀማሪ/መካከለኛ',
+    chapters JSONB NOT NULL DEFAULT '[]'::jsonb,
+    weekly_split JSONB NOT NULL DEFAULT '[]'::jsonb,
+    exercises JSONB NOT NULL DEFAULT '{}'::jsonb,
+    nutrition_formula JSONB NOT NULL DEFAULT '{}'::jsonb,
     pdf_path TEXT NOT NULL,
+    telegram_file_id TEXT,
     is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
 
@@ -78,15 +89,15 @@ CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_payout_settlement ON payout_ledger(settlement_status);
 CREATE INDEX IF NOT EXISTS idx_checkins_athlete ON athlete_checkins(athlete_id);
 
--- Seed 8 core workout catalog programs if not exists
-INSERT INTO workout_catalog (sku, title, gender, goal, days_per_week, price_etb, pdf_path)
+-- Seed 8 core workout catalog programs matching static/pdfs/ if not exists
+INSERT INTO workout_catalog (sku, title, title_am, gender, goal, supported_goals, days_per_week, price_etb, page_count, pdf_path)
 VALUES
-    ('BF-F-BC-3X', '8-Week Booty & Curves (3x/Week)', 'FEMALE', 'BOOTY_CURVES', 3, 950, 'static/pdfs/BF_8W_F_Booty_3x.pdf'),
-    ('BF-F-BC-4X', '8-Week Booty & Curves (4x/Week)', 'FEMALE', 'BOOTY_CURVES', 4, 950, 'static/pdfs/BF_8W_F_Booty_4x.pdf'),
-    ('BF-F-FL-3X', '8-Week Fat Loss & Toning (3x/Week)', 'FEMALE', 'FAT_LOSS', 3, 950, 'static/pdfs/BF_8W_F_FatLoss_3x.pdf'),
-    ('BF-F-FL-4X', '8-Week Fat Loss & Toning (4x/Week)', 'FEMALE', 'FAT_LOSS', 4, 950, 'static/pdfs/BF_8W_F_FatLoss_4x.pdf'),
-    ('BF-M-MG-3X', '8-Week Muscle Gain (3x/Week)', 'MALE', 'MUSCLE_GAIN', 3, 950, 'static/pdfs/BF_8W_M_Hypertrophy_3x.pdf'),
-    ('BF-M-MG-4X', '8-Week Muscle Gain (4x/Week)', 'MALE', 'MUSCLE_GAIN', 4, 950, 'static/pdfs/BF_8W_M_Hypertrophy_4x.pdf'),
-    ('BF-M-FL-3X', '8-Week Fat Loss & Shred (3x/Week)', 'MALE', 'FAT_LOSS', 3, 950, 'static/pdfs/BF_8W_M_FatLoss_3x.pdf'),
-    ('BF-M-FL-4X', '8-Week Fat Loss & Shred (4x/Week)', 'MALE', 'FAT_LOSS', 4, 950, 'static/pdfs/BF_8W_M_FatLoss_4x.pdf')
+    ('BF-F-BC-3X', '8-Week Women Muscle & Shape (3x/Week)', 'የ8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (3 ቀን)', 'FEMALE', 'BOOTY_CURVES', '["BOOTY_CURVES", "MUSCLE_GAIN"]'::jsonb, 3, 950, 19, 'static/pdfs/የ 8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (3 ቀን በሳምንት).pdf'),
+    ('BF-F-BC-4X', '8-Week Women Muscle & Shape (4x/Week)', 'የ8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (4 ቀን)', 'FEMALE', 'BOOTY_CURVES', '["BOOTY_CURVES", "MUSCLE_GAIN"]'::jsonb, 4, 950, 20, 'static/pdfs/የ 8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (4 ቀን በሳምንት).pdf'),
+    ('BF-F-FL-3X', '8-Week Women Fat Loss & Recomp (3x/Week)', 'የ8 ሳምንት የሴቶች ስብ ማቅለጫ እቅድ (3 ቀን)', 'FEMALE', 'FAT_LOSS', '["FAT_LOSS"]'::jsonb, 3, 950, 19, 'static/pdfs/የ 8 ሳምንት የሴቶች ስብ ማቅለጫ እቅድ (3 ቀን በሳምንት).pdf'),
+    ('BF-F-FL-4X', '8-Week Women Fat Loss & Recomp (4x/Week)', 'የ8 ሳምንት የሴቶች ስብ ማቅለጫ እቅድ (4 ቀን)', 'FEMALE', 'FAT_LOSS', '["FAT_LOSS"]'::jsonb, 4, 950, 20, 'static/pdfs/የ 8 ሳምንት የሴቶች ስብ ማቅለጫ እቅድ (4 ቀን በሳምንት).pdf'),
+    ('BF-M-MG-3X', '8-Week Men Lean Muscle Gain (3x/Week)', 'የ8 ሳምንት የወንዶች ጡንቻ መገንቢያ እቅድ (3 ቀን)', 'MALE', 'MUSCLE_GAIN', '["MUSCLE_GAIN"]'::jsonb, 3, 950, 19, 'static/pdfs/የ 8 ሳምንት የወንዶች ጡንቻ ማሳደጊያ እቅድ (3 ቀን በሳምንት).pdf'),
+    ('BF-M-MG-4X', '8-Week Men Lean Muscle Gain (4x/Week)', 'የ8 ሳምንት የወንዶች ጡንቻ መገንቢያ እቅድ (4 ቀን)', 'MALE', 'MUSCLE_GAIN', '["MUSCLE_GAIN"]'::jsonb, 4, 950, 20, 'static/pdfs/የ 8 ሳምንት የወንዶች ጡንቻ ማሳደጊያ እቅድ (4 ቀን በሳምንት).pdf'),
+    ('BF-M-FL-3X', '8-Week Men Fat Loss & Recomp (3x/Week)', 'የ8 ሳምንት የወንዶች ስብ ማቅለጫ እቅድ (3 ቀን)', 'MALE', 'FAT_LOSS', '["FAT_LOSS"]'::jsonb, 3, 950, 20, 'static/pdfs/የ 8 ሳምንት የወንዶች ስብ ማቅለጫ እቅድ (3 ቀን በሳምንት).pdf'),
+    ('BF-M-FL-4X', '8-Week Men Fat Loss & Shred (4x/Week)', 'የ8 ሳምንት የወንዶች ስብ ማቅለጫ እቅድ (4 ቀን)', 'MALE', 'FAT_LOSS', '["FAT_LOSS"]'::jsonb, 4, 950, 20, 'static/pdfs/የ 8 ሳምንት የወንዶች ስብ ማቅለጫ እቅድ (4 ቀን በሳምንት).pdf')
 ON CONFLICT (sku) DO NOTHING;

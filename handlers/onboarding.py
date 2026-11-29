@@ -664,8 +664,8 @@ async def show_profile_and_commitment(chat_id: int, user_id: int, athlete: dict,
         sku_assigned, goal_display = _resolve_sku_and_goal(is_female, raw_goal, days)
 
         admin_notify_msg = (
-            "⚡️ <b>NEW MEMBER REGISTERED</b>\n"
-            "━━━━━━━━━━━━━━━━\n"
+            "🆕<b>MEMBER REGISTERED</b>\n"
+            "━━━━━━━━━━━━━\n"
             f"👤 <b>Name:</b> {safe_name}\n"
             f"🔗 <b>Username:</b> {safe_username}\n"
             f"🆔 <b>ID:</b> <code>{user_id}</code>\n"
@@ -675,8 +675,8 @@ async def show_profile_and_commitment(chat_id: int, user_id: int, athlete: dict,
             f"🎯 <b>Goal:</b> {html.escape(goal_display)}\n"
             f"📅 <b>Split:</b> {days}x / week\n"
             f"📦 <b>Plan:</b> {html.escape(format_plan_name(sku_assigned))}\n"
-            "━━━━━━━━━━━━━━━━\n"
-            "🔥 <b>The Birukti movement is growing...</b>"
+            "━━━━━━━━━━━━━\n"
+            "🔥 <b>The  is growing...</b>"
         )
         fire_send(bot, settings.ADMIN_NEWUSER_GID, admin_notify_msg, parse_mode="HTML")
 

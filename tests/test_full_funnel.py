@@ -17,6 +17,7 @@ from handlers.onboarding import (
     _build_payment_page_text,
     router as onboarding_router,
 )
+from middlewares.anti_spam import AntiSpamMiddleware, CALM_CHAT_MSG
 from middlewares.error_handler import is_benign_telegram_error, global_error_handler
 from services.diagnostics import generate_athlete_diagnostic_card
 from services.verifier import extract_transaction_reference, is_valid_biruktawit_receiver
@@ -199,6 +200,7 @@ def test_router_handlers_and_hygiene():
         "services/diagnostics.py",
         "services/deliverer.py",
         "services/recovery.py",
+        "middlewares/anti_spam.py",
         "middlewares/error_handler.py",
     ]
     for rel in runtime_files:
@@ -265,6 +267,80 @@ def test_error_boundary_and_suppression():
     print("✅ Test 8: Error suppression ('query is too old') & traceback alert dispatch passed.")
 
 
+def test_anti_spam_middleware():
+    from aiogram.types import CallbackQuery, Message
+
+    async def _run():
+        mw = AntiSpamMiddleware(action_cooldown_sec=3.0, notice_cooldown_sec=5.0, burst_window_sec=2.5, burst_max_events=3)
+        handled_calls = 0
+
+        async def slow_handler(event, data):
+            nonlocal handled_calls
+            handled_calls += 1
+            await asyncio.sleep(0.08)
+            return "ok"
+
+        def _make_cb(user_id: int, msg_id: int, cb_data: str, chat_type: str = "private"):
+            cb = MagicMock(spec=CallbackQuery)
+            cb.from_user = MagicMock(id=user_id)
+            cb.data = cb_data
+            cb.answer = AsyncMock()
+            cb.message = MagicMock()
+            cb.message.message_id = msg_id
+            cb.message.chat = MagicMock(type=chat_type)
+            cb.message.answer = AsyncMock()
+            return cb
+
+        # 1. Concurrent taps on same one-shot button -> ONLY 1 executes, calm notice sent once
+        cb1 = _make_cb(501, 10, "gender:FEMALE")
+        cb2 = _make_cb(501, 10, "gender:FEMALE")
+        cb3 = _make_cb(501, 10, "gender:FEMALE")
+        await asyncio.gather(
+            mw(slow_handler, cb1, {}),
+            mw(slow_handler, cb2, {}),
+            mw(slow_handler, cb3, {}),
+        )
+        assert handled_calls == 1, f"Expected 1 execution, got {handled_calls}"
+        assert cb1.message.answer.call_count + cb2.message.answer.call_count + cb3.message.answer.call_count == 1
+
+        # 2. Rapid sequential tap on repeatable button (buy_now) within cooldown -> blocked
+        cb_buy1 = _make_cb(502, 20, "buy_now")
+        cb_buy2 = _make_cb(502, 20, "buy_now")
+        await mw(slow_handler, cb_buy1, {})
+        await mw(slow_handler, cb_buy2, {})
+        assert handled_calls == 2
+        assert cb_buy2.message.answer.call_count == 1
+        assert "እባክዎ ትንሽ ይረጋጉ" in cb_buy2.message.answer.call_args[0][0]
+
+        # 3. Admin group approve: callbacks are exempt and never throttled
+        adm1 = _make_cb(999, 30, "approve:ORD-1", chat_type="supergroup")
+        adm2 = _make_cb(999, 31, "approve:ORD-2", chat_type="supergroup")
+        await mw(slow_handler, adm1, {})
+        await mw(slow_handler, adm2, {})
+        assert handled_calls == 4
+
+        # 4. Repeated /start command flood in private chat -> blocked
+        def _make_msg(user_id: int, text: str):
+            m = MagicMock(spec=Message)
+            m.from_user = MagicMock(id=user_id)
+            m.chat = MagicMock(type="private")
+            m.text = text
+            m.media_group_id = None
+            m.answer = AsyncMock()
+            return m
+
+        m1 = _make_msg(503, "/start")
+        m2 = _make_msg(503, "/start")
+        await mw(slow_handler, m1, {})
+        await mw(slow_handler, m2, {})
+        assert handled_calls == 5
+        assert m2.answer.call_count == 1
+        assert CALM_CHAT_MSG == m2.answer.call_args[0][0]
+
+    asyncio.run(_run())
+    print("✅ Test 9: Anti-spam concurrent double-tap & flood guard passed.")
+
+
 if __name__ == "__main__":
     print("Running Full Funnel & Optimization Integration Tests...")
     test_onboarding_extraction()
@@ -275,4 +351,5 @@ if __name__ == "__main__":
     test_button_styling_and_copy()
     test_router_handlers_and_hygiene()
     test_error_boundary_and_suppression()
-    print("\n🎉 ALL 8 INTEGRATION SUITES PASSED CLEANLY!")
+    test_anti_spam_middleware()
+    print("\n🎉 ALL 9 INTEGRATION SUITES PASSED CLEANLY!")

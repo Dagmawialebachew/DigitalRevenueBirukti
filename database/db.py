@@ -1,9 +1,25 @@
 import asyncio
+import json
 import os
 import time
 import asyncpg
 from typing import Optional, Dict, Any, List
 from config import settings
+
+_JSONB_PRODUCT_FIELDS = ("supported_goals", "chapters", "weekly_split", "exercises", "nutrition_formula")
+
+
+def _decode_product_row(row: Any) -> Dict[str, Any]:
+    """Convert asyncpg workout_catalog record to dict with parsed JSONB fields."""
+    data = dict(row)
+    for col in _JSONB_PRODUCT_FIELDS:
+        val = data.get(col)
+        if isinstance(val, str):
+            try:
+                data[col] = json.loads(val)
+            except Exception:
+                pass
+    return data
 
 
 class Database:
@@ -11,6 +27,7 @@ class Database:
         self.pool: Optional[asyncpg.Pool] = None
         # Ultra-fast write-through cache for member records (avoids redundant Neon roundtrips)
         self._athlete_cache: Dict[int, tuple[float, Dict[str, Any]]] = {}
+        self._product_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
         self._cache_ttl: float = 120.0
 
     def _get_cached_athlete(self, telegram_id: int) -> Optional[Dict[str, Any]]:
@@ -61,6 +78,7 @@ class Database:
             await self.pool.close()
             self.pool = None
         self._athlete_cache.clear()
+        self._product_cache.clear()
 
     # Athlete operations
     async def upsert_athlete(
@@ -138,26 +156,124 @@ class Database:
             return None
 
     # Catalog & Order operations
+    async def get_product(self, sku: str, bypass_cache: bool = False) -> Optional[Dict[str, Any]]:
+        key = (sku or "").strip().upper()
+        if not key:
+            return None
+        if not bypass_cache:
+            entry = self._product_cache.get(key)
+            if entry and (time.monotonic() - entry[0]) <= 300.0:
+                return dict(entry[1])
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT * FROM workout_catalog WHERE sku = $1;", key)
+            if not row:
+                return None
+            decoded = _decode_product_row(row)
+            self._product_cache[key] = (time.monotonic(), dict(decoded))
+            return decoded
+
+    async def list_active_products(self) -> List[Dict[str, Any]]:
+        query = "SELECT * FROM workout_catalog WHERE is_active = TRUE ORDER BY sku;"
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(query)
+        results = [_decode_product_row(r) for r in rows]
+        now = time.monotonic()
+        for prod in results:
+            self._product_cache[prod["sku"]] = (now, dict(prod))
+        return results
+
+    async def update_product_file_id(self, sku: str, telegram_file_id: str):
+        key = (sku or "").strip().upper()
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE workout_catalog SET telegram_file_id = $1 WHERE sku = $2;",
+                telegram_file_id,
+                key,
+            )
+        entry = self._product_cache.get(key)
+        if entry:
+            entry[1]["telegram_file_id"] = telegram_file_id
+
     async def get_catalog_product(self, gender: str, goal: str, days_per_week: int) -> Optional[Dict[str, Any]]:
         query = """
         SELECT * FROM workout_catalog
-        WHERE gender = $1 AND goal = $2 AND days_per_week = $3 AND is_active = TRUE
+        WHERE gender = $1
+          AND days_per_week = $3
+          AND is_active = TRUE
+          AND (goal = $2 OR supported_goals ? $2)
         LIMIT 1;
         """
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(query, gender, goal, days_per_week)
-            return dict(row) if row else None
+            return _decode_product_row(row) if row else None
 
     async def get_all_catalog_products(self) -> List[Dict[str, Any]]:
         query = "SELECT * FROM workout_catalog ORDER BY sku;"
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(query)
-            return [dict(r) for r in rows]
+            return [_decode_product_row(r) for r in rows]
 
     async def update_catalog_pdf_path(self, sku: str, new_pdf_path: str):
         query = "UPDATE workout_catalog SET pdf_path = $1 WHERE sku = $2;"
         async with self.pool.acquire() as conn:
             await conn.execute(query, new_pdf_path, sku)
+        self._product_cache.pop(sku, None)
+
+    async def upsert_full_catalog_product(self, item: Dict[str, Any]):
+        query = """
+        INSERT INTO workout_catalog (
+            sku, title, title_am, subtitle_am, description_am,
+            gender, goal, supported_goals, days_per_week, price_etb,
+            page_count, level, chapters, weekly_split, exercises,
+            nutrition_formula, pdf_path, is_active
+        )
+        VALUES (
+            $1, $2, $3, $4, $5,
+            $6, $7, $8::jsonb, $9, $10,
+            $11, $12, $13::jsonb, $14::jsonb, $15::jsonb,
+            $16::jsonb, $17, TRUE
+        )
+        ON CONFLICT (sku) DO UPDATE
+        SET title = EXCLUDED.title,
+            title_am = EXCLUDED.title_am,
+            subtitle_am = EXCLUDED.subtitle_am,
+            description_am = EXCLUDED.description_am,
+            gender = EXCLUDED.gender,
+            goal = EXCLUDED.goal,
+            supported_goals = EXCLUDED.supported_goals,
+            days_per_week = EXCLUDED.days_per_week,
+            price_etb = EXCLUDED.price_etb,
+            page_count = EXCLUDED.page_count,
+            level = EXCLUDED.level,
+            chapters = EXCLUDED.chapters,
+            weekly_split = EXCLUDED.weekly_split,
+            exercises = EXCLUDED.exercises,
+            nutrition_formula = EXCLUDED.nutrition_formula,
+            pdf_path = EXCLUDED.pdf_path,
+            is_active = TRUE;
+        """
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                query,
+                item["sku"],
+                item["title"],
+                item["title_am"],
+                item.get("subtitle_am", ""),
+                item.get("description_am", ""),
+                item["gender"],
+                item["goal"],
+                json.dumps(item.get("supported_goals", []), ensure_ascii=False),
+                item["days_per_week"],
+                item.get("price_etb", settings.DEFAULT_PRICE_ETB),
+                item.get("page_count", 20),
+                item.get("level", "ጀማሪ/መካከለኛ"),
+                json.dumps(item.get("chapters", []), ensure_ascii=False),
+                json.dumps(item.get("weekly_split", []), ensure_ascii=False),
+                json.dumps(item.get("exercises", {}), ensure_ascii=False),
+                json.dumps(item.get("nutrition_formula", {}), ensure_ascii=False),
+                item["pdf_path"],
+            )
+        self._product_cache.pop(item["sku"], None)
 
     async def upsert_catalog_product(
         self,

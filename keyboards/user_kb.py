@@ -117,8 +117,8 @@ def get_offer_cta_keyboard(price_etb: int) -> InlineKeyboardMarkup:
 def get_payment_action_keyboard(cbe_acc: str, boa_acc: str) -> InlineKeyboardMarkup:
     """Dedicated Stage 2 payment page copy buttons (CBE & BOA only)."""
     builder = InlineKeyboardBuilder()
-    builder.button(text="🏦 CBE ቁጥር ኮፒ", copy_text={"text": cbe_acc})
-    builder.button(text="🏦 BOA ቁጥር ኮፒ", copy_text={"text": boa_acc})
+    builder.button(text="CBE ቁጥር ኮፒ", copy_text={"text": cbe_acc})
+    builder.button(text="BOA ቁጥር ኮፒ", copy_text={"text": boa_acc})
     builder.adjust(2)
     return builder.as_markup()
 
