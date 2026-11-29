@@ -28,7 +28,7 @@ services:
       - key: CREATOR_HANDLE
         value: "@gebdaw"
       - key: SUPPORT_BOT_USERNAME
-        value: "coachbiruktawitsupportbot"
+        value: "Biruktisupportbot"
       - key: DEFAULT_PRICE_ETB
         value: "950"
       - key: CBE_ACCOUNT

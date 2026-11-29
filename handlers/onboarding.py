@@ -18,7 +18,6 @@ from config import settings
 from database.db import current_checkin_week_start, db
 from keyboards.user_kb import (
     get_user_main_menu,
-    get_support_keyboard,
     get_about_payment_keyboard,
     get_gender_keyboard,
     get_age_keyboard,
@@ -1377,7 +1376,7 @@ async def handle_checkin_history(callback: CallbackQuery):
 # ---------------------------------------------------------
 # Free-Text Inquiry Forwarder -> Admin DM + Support Bot Redirect
 # ---------------------------------------------------------
-async def _forward_inquiry_to_admins(
+async def _forward_inquiry_to_admin(
     bot: Bot,
     user_id: int,
     full_name: str,
@@ -1385,7 +1384,8 @@ async def _forward_inquiry_to_admins(
     athlete: Optional[dict],
     raw_text: str,
 ):
-    if not settings.admin_ids_list:
+    admin_ids = settings.admin_ids_list
+    if not admin_ids:
         return
 
     safe_name = html.escape(full_name or "Member")
@@ -1414,15 +1414,18 @@ async def _forward_inquiry_to_admins(
     kb.adjust(1, 1)
     markup = kb.as_markup()
 
-    for admin_id in settings.admin_ids_list:
-        try:
-            await bot.send_message(chat_id=admin_id, text=admin_card, parse_mode="HTML", reply_markup=markup)
-        except Exception as e:
-            logger.warning(f"Failed forwarding inquiry to admin {admin_id}: {e}")
+    admin_id = admin_ids[0]
+    try:
+        await bot.send_message(chat_id=admin_id, text=admin_card, parse_mode="HTML", reply_markup=markup)
+    except Exception as e:
+        logger.warning(f"Failed forwarding inquiry to admin {admin_id}: {e}")
 
 
 @router.message()
 async def handle_fallback_message(message: Message, state: FSMContext, bot: Bot):
+    if message.chat.type != "private" or not message.from_user or message.from_user.is_bot:
+        return
+
     text = (message.text or "").strip()
     user_id = message.from_user.id
     full_name = message.from_user.full_name or "አባል"
@@ -1458,7 +1461,7 @@ async def handle_fallback_message(message: Message, state: FSMContext, bot: Bot)
 
     # Forward message to admin in background (zero latency impact on user reply)
     asyncio.create_task(
-        _forward_inquiry_to_admins(
+        _forward_inquiry_to_admin(
             bot=bot,
             user_id=user_id,
             full_name=full_name,
@@ -1468,24 +1471,22 @@ async def handle_fallback_message(message: Message, state: FSMContext, bot: Bot)
         )
     )
 
+    first_name = html.escape(message.from_user.first_name or full_name)
     support_ref = f"@{html.escape(settings.SUPPORT_BOT_USERNAME)}"
     if has_gender and is_female:
         reply_text = (
-            "መልዕክትሽን ወደ አሰልጣኝ ብሩክታዊት ልኬዋለሁ! 📩\n\n"
-            f"ቀጥታ እና ፈጣን ምላሽ ከፈለግሽ Support ቦታችን ላይ አናግሪን 👉 {support_ref}\n\n"
-            "<i>(ወይም ፕላንሽን ለማስጀመር /start የሚለውን ንኪ)</i>"
+            f"ሰላም {first_name}፣ መልዕክትሽን ተቀብያለሁ።\n\n"
+            f"ፈጣን እገዛ ከፈለግሽ በ {support_ref} አናግሪኝ።"
         )
     elif has_gender:
         reply_text = (
-            "መልዕክትህን ወደ አሰልጣኝ ብሩክታዊት ልኬዋለሁ! 📩\n\n"
-            f"ቀጥታ እና ፈጣን ምላሽ ከፈለግህ Support ቦታችን ላይ አናግረን 👉 {support_ref}\n\n"
-            "<i>(ወይም ፕላንህን ለማስጀመር /start የሚለውን ንካ)</i>"
+            f"ሰላም {first_name}፣ መልዕክትህን ተቀብያለሁ።\n\n"
+            f"ፈጣን እገዛ ከፈለግህ በ {support_ref} አናግረኝ።"
         )
     else:
         reply_text = (
-            "መልዕክትዎን ወደ አሰልጣኝ ብሩክታዊት ልኬዋለሁ! 📩\n\n"
-            f"ቀጥታ እና ፈጣን እርዳታ ከፈለጉ Support ቦታችንን ያናግሩ 👉 {support_ref}\n\n"
-            "<i>(ለመጀመር /start የሚለውን ይንኩ)</i>"
+            f"ሰላም {first_name}! መልዕክት ደርሶኛል።\n\n"
+            f"ፈጣን እገዛ ለማግኘት {support_ref} አናግሩ።"
         )
 
-    await message.answer(reply_text, parse_mode="HTML", reply_markup=get_support_keyboard())
+    await message.answer(reply_text, parse_mode="HTML")

@@ -2,7 +2,7 @@ import asyncio
 import os
 import sys
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 # Add project root to sys.path
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -127,7 +127,7 @@ def test_keyboards_and_support():
     sup_kb = get_support_keyboard()
     sup_btns = [b for row in sup_kb.inline_keyboard for b in row]
     assert any(b.url == f"https://t.me/{settings.SUPPORT_BOT_USERNAME}" for b in sup_btns)
-    assert "coachbiruktawitsupportbot" in sup_btns[0].url
+    assert "Biruktisupportbot" in sup_btns[0].url
 
     about_kb = get_about_payment_keyboard()
     assert about_kb.inline_keyboard[0][0].callback_data == "about_payment"
@@ -239,6 +239,113 @@ def test_router_handlers_and_hygiene():
                         raise AssertionError(f"Unsafe TelegramMethod '.{arg.func.attr}()' inside {node.func.attr}() in {rel}:{node.lineno}")
 
     print("✅ Test 7: Handler registration, async TelegramMethod safety & HTML hygiene passed.")
+
+
+def test_unexpected_message_routing():
+    from config import settings
+    from database.db import db
+    from handlers.onboarding import _forward_inquiry_to_admin, handle_fallback_message
+    from handlers.payment import handle_receipt_document, handle_receipt_photo
+
+    async def _run():
+        original_get_athlete = db.get_athlete
+        original_upsert_athlete = db.upsert_athlete
+        db.get_athlete = AsyncMock()
+        db.upsert_athlete = AsyncMock()
+
+        bot = MagicMock()
+        bot.send_message = AsyncMock()
+        group_message = MagicMock()
+        group_message.chat.type = "supergroup"
+        group_message.from_user = None
+        group_message.answer = AsyncMock()
+        await handle_fallback_message(group_message, MagicMock(), bot)
+        db.get_athlete.assert_not_called()
+        db.upsert_athlete.assert_not_called()
+        group_message.answer.assert_not_called()
+        bot.send_message.assert_not_called()
+
+        db.get_athlete.reset_mock()
+        group_photo = MagicMock()
+        group_photo.chat.type = "supergroup"
+        group_photo.answer = AsyncMock()
+        await handle_receipt_photo(group_photo, bot)
+        await handle_receipt_document(group_photo, bot)
+        db.get_athlete.assert_not_called()
+        bot.send_message.assert_not_called()
+
+        profiles = [
+            {"gender": "FEMALE", "onboarding_state": "ACTIVE_MEMBER"},
+            {"gender": "MALE", "onboarding_state": "ACTIVE_MEMBER"},
+            {"gender": None, "onboarding_state": "START"},
+        ]
+        db.get_athlete = AsyncMock(side_effect=profiles)
+
+        def make_private_message(user_id: int):
+            message = MagicMock()
+            message.chat.type = "private"
+            message.from_user.id = user_id
+            message.from_user.full_name = "Selam Member"
+            message.from_user.first_name = "Selam"
+            message.from_user.username = "selam"
+            message.from_user.is_bot = False
+            message.text = "I need help"
+            message.caption = None
+            message.answer = AsyncMock()
+            return message
+
+        bot_message = make_private_message(104)
+        bot_message.from_user.is_bot = True
+        db.get_athlete.reset_mock()
+        with patch("handlers.onboarding._forward_inquiry_to_admin", new_callable=AsyncMock) as forward:
+            await handle_fallback_message(bot_message, MagicMock(), bot)
+            await asyncio.sleep(0)
+            db.get_athlete.assert_not_called()
+            bot_message.answer.assert_not_called()
+            forward.assert_not_awaited()
+
+        with patch("handlers.onboarding._forward_inquiry_to_admin", new_callable=AsyncMock) as forward:
+            female_message = make_private_message(101)
+            await handle_fallback_message(female_message, MagicMock(), bot)
+            await asyncio.sleep(0)
+            female_reply = female_message.answer.call_args.args[0]
+            assert "ሰላም Selam" in female_reply and "መልዕክትሽን ተቀብያለሁ" in female_reply
+            assert f"@{settings.SUPPORT_BOT_USERNAME}" in female_reply
+            assert "ወደ አሰልጣኝ" not in female_reply
+            assert "reply_markup" not in female_message.answer.call_args.kwargs
+
+            male_message = make_private_message(102)
+            await handle_fallback_message(male_message, MagicMock(), bot)
+            await asyncio.sleep(0)
+            male_reply = male_message.answer.call_args.args[0]
+            assert "መልዕክትህን ተቀብያለሁ" in male_reply
+            assert "reply_markup" not in male_message.answer.call_args.kwargs
+
+            unknown_message = make_private_message(103)
+            await handle_fallback_message(unknown_message, MagicMock(), bot)
+            await asyncio.sleep(0)
+            unknown_reply = unknown_message.answer.call_args.args[0]
+            assert "ሰላም Selam" in unknown_reply and "መልዕክት ደርሶኛል" in unknown_reply
+            assert forward.await_count == 3
+
+        bot.send_message.reset_mock()
+        with patch.object(settings, "ADMIN_USER_IDS", "101,202"):
+            await _forward_inquiry_to_admin(
+                bot=bot,
+                user_id=303,
+                full_name="Test Member",
+                username="test_member",
+                athlete={"onboarding_state": "ACTIVE_MEMBER"},
+                raw_text="Help",
+            )
+        assert bot.send_message.await_count == 1
+        assert bot.send_message.await_args.kwargs["chat_id"] == 101
+
+        db.get_athlete = original_get_athlete
+        db.upsert_athlete = original_upsert_athlete
+
+    asyncio.run(_run())
+    print("✅ Test 12: Private-only inquiry routing, first admin, personalized replies passed.")
 
 
 def test_error_boundary_and_suppression():
@@ -417,8 +524,9 @@ if __name__ == "__main__":
     test_keyboards_and_support()
     test_button_styling_and_copy()
     test_router_handlers_and_hygiene()
+    test_unexpected_message_routing()
     test_error_boundary_and_suppression()
     test_anti_spam_middleware()
     test_missing_athlete_recovery()
     test_sunday_checkin_schedule_boundaries()
-    print("\n🎉 ALL 11 INTEGRATION SUITES PASSED CLEANLY!")
+    print("\n🎉 ALL 12 INTEGRATION SUITES PASSED CLEANLY!")

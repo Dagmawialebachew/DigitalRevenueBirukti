@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     CREATOR_NAME: str = "BIRUKTAWIT FIKRE"
     CREATOR_HANDLE: str = "@gebdaw"
     CREATOR_PHONE: str = "+251900000000"
-    SUPPORT_BOT_USERNAME: str = "coachbiruktawitsupportbot"
+    SUPPORT_BOT_USERNAME: str = "Biruktisupportbot"
 
     # Server & Webhook (for Render / Docker hosting)
     PORT: int = Field(default=8080, description="Web server port for Render health checks")

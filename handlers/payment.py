@@ -170,8 +170,10 @@ async def process_receipt_submission(
             logger.error(f"Failed to alert payment group {chat_id}: {e}")
 
 
-@router.message(F.photo)
+@router.message(F.photo, F.chat.type == "private")
 async def handle_receipt_photo(message: Message, bot: Bot):
+    if message.chat.type != "private":
+        return
     photo = message.photo[-1]
     await process_receipt_submission(
         message=message,
@@ -182,8 +184,10 @@ async def handle_receipt_photo(message: Message, bot: Bot):
     )
 
 
-@router.message(F.document)
+@router.message(F.document, F.chat.type == "private")
 async def handle_receipt_document(message: Message, bot: Bot):
+    if message.chat.type != "private":
+        return
     doc = message.document
     await process_receipt_submission(
         message=message,
