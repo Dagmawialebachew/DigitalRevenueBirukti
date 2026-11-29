@@ -118,17 +118,17 @@ async def process_receipt_submission(
     if has_gender and is_female:
         confirm_text = (
             "ደረሰኝሽ ደርሶኛል ቆንጆዬ! 🙏\n\n"
-            "በ 1 እስከ 3 ደቂቃ ውስጥ አረጋግጬ ባለ 20 ገጹን የ 8-ሳምንት ፕላንሽን PDF እልክልሻለሁ፣ ትንሽ ጠብቂ... ⏳"
+            "በ 1 እስከ 3 ደቂቃ ውስጥ አረጋግጬ የ 8-ሳምንት ፕላንሽን PDF እልክልሻለሁ፣ ትንሽ ጠብቂ... ⏳"
         )
     elif has_gender:
         confirm_text = (
             "ደረሰኝህ ደርሶኛል ወንድሜ! 🙏\n\n"
-            "በ 1 እስከ 3 ደቂቃ ውስጥ አረጋግጬ ባለ 20 ገጹን የ 8-ሳምንት ፕላንህን PDF እልክልሃለሁ፣ ትንሽ ጠብቅ... ⏳"
+            "በ 1 እስከ 3 ደቂቃ ውስጥ አረጋግጬ የ 8-ሳምንት ፕላንህን PDF እልክልሃለሁ፣ ትንሽ ጠብቅ... ⏳"
         )
     else:
         confirm_text = (
             "ደረሰኙ ደርሶናል! 🙏\n\n"
-            "በ 1 እስከ 3 ደቂቃ ውስጥ አረጋግጠን ባለ 20 ገጹን ፕላን በ PDF እንልካለን፣ ትንሽ ይጠብቁ... ⏳"
+            "በ 1 እስከ 3 ደቂቃ ውስጥ አረጋግጠን ፕላን በ PDF እንልካለን፣ ትንሽ ይጠብቁ... ⏳"
         )
     await message.answer(confirm_text, parse_mode="HTML")
 
@@ -137,7 +137,7 @@ async def process_receipt_submission(
     safe_plan = html.escape(format_plan_name(sku))
 
     admin_caption = (
-        f"💸💲 <b>Money In</b>\n\n"
+        f"🤑💸 <b>Money In</b>\n\n"
         f"👤 <b>Member:</b> {safe_name} ({safe_uname})\n"
         f"🆔 <b>Telegram ID:</b> <code>{user_id}</code>\n"
         f"📦 <b>Program:</b> {safe_plan}\n"

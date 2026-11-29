@@ -112,7 +112,7 @@ def _build_pitch_text(is_female: bool, goal_name: str) -> str:
         return (
             f"🎯 <b>{html.escape(goal_name)} ፕላንሽ ዝግጁ ነው!</b>\n\n"
             "አብዛኛው ሰው ጂም ገብቶ የሚደክመው ያለ ግልጽ እቅድ ስለሚሰራ እና ምን እንደሚመገብ ስለማያውቅ ነው። "
-            "ይህንን ችግር አንዴ ለመጨረሻ ጊዜ እንድትፈቺ ባለ 20 ገጹ <b>የ 8-ሳምንት ፕላንሽ</b> ተዘጋጅቷል 🏆\n\n"
+            "ይህንን ችግር አንዴ ለመጨረሻ ጊዜ እንድትፈቺ <b>የ 8-ሳምንት ፕላንሽ</b> ተዘጋጅቷል 🏆\n\n"
             "<b>ፕላንሽ ውስጥ ምን ምን አለ?</b>\n"
             "🎥 <b>ለእያንዳንዱ እንቅስቃሴ ቪዲዮ ሊንኮች:</b> ጂም ስትገቢ ምን እንደምትሰሪ ግራ እንዳይጋባሽ\n"
             "✅ <b>Sets, Reps እና 1-2 RIR ህግ:</b> ሳትጎጂ ጡንቻሽን በትክክል የምታሰሪበት መለኪያ\n"
@@ -127,7 +127,7 @@ def _build_pitch_text(is_female: bool, goal_name: str) -> str:
     return (
         f"🎯 <b>{html.escape(goal_name)} ፕላንህ ዝግጁ ነው!</b>\n\n"
         "አብዛኛው ሰው ጂም ገብቶ የሚደክመው ያለ ግልጽ እቅድ ስለሚሰራ እና ምን እንደሚመገብ ስለማያውቅ ነው። "
-        "ይህንን ችግር አንዴ ለመጨረሻ ጊዜ እንድትፈታ ባለ 20 ገጹ <b>የ 8-ሳምንት ፕላንህ</b> ተዘጋጅቷል 🏆\n\n"
+        "ይህንን ችግር አንዴ ለመጨረሻ ጊዜ እንድትፈታ <b>የ 8-ሳምንት ፕላንህ</b> ተዘጋጅቷል 🏆\n\n"
         "<b>ፕላንህ ውስጥ ምን ምን አለ?</b>\n"
         "🎥 <b>ለእያንዳንዱ እንቅስቃሴ ቪዲዮ (CLICK HERE):</b> ጂም ስትገባ ምን እንደምትሰራ ግራ እንዳይጋባህ\n"
         "✅ <b>Sets, Reps እና 1-2 RIR ህግ:</b> ሳትጎዳ ጡንቻህን በትክክል የምታሰራበት መለኪያ\n"
@@ -264,7 +264,11 @@ async def handle_reset(message: Message, state: FSMContext, bot: Bot):
     user_id = message.from_user.id
     await asyncio.gather(
         state.clear(),
-        db.reset_athlete_onboarding(user_id),
+        db.reset_athlete_onboarding(
+            user_id,
+            full_name=message.from_user.full_name or "አባል",
+            username=message.from_user.username,
+        ),
     )
     await message.answer(
         "🔄 <b>ፕሮፋይል ከዜሮ ተጀምሯል!</b>\nከመጀመሪያ እንጀምር 👇",
@@ -353,15 +357,95 @@ async def handle_start(message: Message, state: FSMContext, bot: Bot):
             await message.answer(resume_text, parse_mode="HTML", reply_markup=resume_kb)
             return
     else:
-        asyncio.create_task(db.upsert_athlete(user.id, full_name, username))
+        await db.upsert_athlete(user.id, full_name, username)
 
     await start_new_visitor_flow(message, bot)
 
 
 # ---------------------------------------------------------
+# Missing-Profile Recovery Guard (Warm Coach Birukti Re-Ask)
+# ---------------------------------------------------------
+async def _ensure_onboarding_fields(
+    chat_id: int,
+    user_id: int,
+    athlete: Optional[dict],
+    required_fields: tuple[str, ...],
+    bot: Bot,
+    state: Optional[FSMContext] = None,
+) -> bool:
+    """
+    If DB row or any prior onboarding answer is missing (e.g. stale button or reset),
+    apologize warmly in Birukti's voice and re-ask that exact missing step.
+    """
+    if not athlete or athlete.get("gender") not in ("FEMALE", "MALE"):
+        if state:
+            await state.clear()
+        await bot.send_message(
+            chat_id,
+            "ይቅርታ 🙏 ትንሽ መረጃው ስለተቋረጠብኝ፣ ትክክለኛውን ፕላን እንዳዘጋጅልዎት ከመጀመሪያው እንጀምር? 👇\n\n"
+            "▰▱▱▱▱\n<b>Step 1/5፦ ጾታ ምረጡ 👇</b>",
+            parse_mode="HTML",
+            reply_markup=get_gender_keyboard(),
+        )
+        return False
+
+    is_female = athlete.get("gender") == "FEMALE"
+
+    for field in required_fields:
+        if field == "gender":
+            continue
+        if field == "age":
+            if not athlete.get("age_range") and athlete.get("age") is None:
+                apology = (
+                    "ይቅርታ ቆንጆዬ 🙏 እድሜሽ ስላልተመዘገበልኝ፣ እንደገና ንገሪኝ 👇"
+                    if is_female else
+                    "ይቅርታ ወንድሜ 🙏 እድሜህ ስላልተመዘገበልኝ፣ እንደገና ንገረኝ 👇"
+                )
+                await bot.send_message(chat_id, apology, parse_mode="HTML")
+                await prompt_age(chat_id, is_female, bot, state)
+                return False
+        elif field == "weight_kg":
+            if athlete.get("weight_kg") is None:
+                apology = (
+                    "ይቅርታ ቆንጆዬ 🙏 ክብደትሽ ስላልተመዘገበልኝ፣ እንደገና ምረጪልኝ 👇"
+                    if is_female else
+                    "ይቅርታ ወንድሜ 🙏 ክብደትህ ስላልተመዘገበልኝ፣ እንደገና ምረጥልኝ 👇"
+                )
+                await bot.send_message(chat_id, apology, parse_mode="HTML")
+                await prompt_weight(chat_id, user_id, bot, state, athlete=athlete)
+                return False
+        elif field == "primary_goal":
+            if not athlete.get("primary_goal"):
+                if state:
+                    await state.clear()
+                apology = (
+                    "ይቅርታ ቆንጆዬ 🙏 ዋና ግብሽ ስላልተመዘገበልኝ፣ እንደገና ምረጪልኝ 👇"
+                    if is_female else
+                    "ይቅርታ ወንድሜ 🙏 ዋና ግብህ ስላልተመዘገበልኝ፣ እንደገና ምረጥልኝ 👇"
+                )
+                await bot.send_message(chat_id, apology, parse_mode="HTML")
+                await prompt_goal(chat_id, user_id, bot, athlete=athlete)
+                return False
+        elif field == "days_per_week":
+            if athlete.get("days_per_week") not in (3, 4):
+                if state:
+                    await state.clear()
+                apology = (
+                    "ይቅርታ ቆንጆዬ 🙏 በሳምንት ስንት ቀን እንደምትሰሪ ስላልተመዘገበ፣ እንደገና ምረጪልኝ 👇"
+                    if is_female else
+                    "ይቅርታ ወንድሜ 🙏 በሳምንት ስንት ቀን እንደምትሰራ ስላልተመዘገበ፣ እንደገና ምረጥልኝ 👇"
+                )
+                await bot.send_message(chat_id, apology, parse_mode="HTML")
+                await prompt_frequency(chat_id, user_id, bot, athlete=athlete)
+                return False
+
+    return True
+
+
+# ---------------------------------------------------------
 # Step 2: Gender Selection -> Ask Age (Step 2/5)
 # ---------------------------------------------------------
-async def prompt_age(chat_id: int, is_female: bool, bot: Bot, state: FSMContext):
+async def prompt_age(chat_id: int, is_female: bool, bot: Bot, state: Optional[FSMContext] = None):
     fire_typing(bot, chat_id)
     await asyncio.sleep(0.25)
 
@@ -380,7 +464,8 @@ async def prompt_age(chat_id: int, is_female: bool, bot: Bot, state: FSMContext)
             "<i>(እድሜህን ስናውቅ የስልጠናውን ጫና እና የማገገሚያ ጊዜህን በልክ እንይዛለን)</i>"
         )
 
-    await state.set_state(IntakeFSM.age)
+    if state:
+        await state.set_state(IntakeFSM.age)
     await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=get_age_keyboard())
 
 
@@ -419,6 +504,8 @@ async def handle_age_callback(callback: CallbackQuery, state: FSMContext, bot: B
         age_range=age_label,
         onboarding_state="AGE_SET",
     )
+    if not await _ensure_onboarding_fields(chat_id, user_id, athlete, ("gender",), bot, state):
+        return
     await prompt_weight(chat_id, user_id, bot, state, athlete=athlete)
 
 
@@ -450,6 +537,8 @@ async def handle_age_text(message: Message, state: FSMContext, bot: Bot):
         age_range=str(age_val),
         onboarding_state="AGE_SET",
     )
+    if not await _ensure_onboarding_fields(message.chat.id, user_id, athlete, ("gender",), bot, state):
+        return
     await prompt_weight(message.chat.id, user_id, bot, state, athlete=athlete)
 
 
@@ -457,7 +546,7 @@ async def prompt_weight(
     chat_id: int,
     user_id: int,
     bot: Bot,
-    state: FSMContext,
+    state: Optional[FSMContext] = None,
     athlete: Optional[dict] = None,
 ):
     fire_typing(bot, chat_id)
@@ -479,7 +568,8 @@ async def prompt_weight(
             "<b>Step 3/5፦ አሁን ክብደትህ ስንት ኪሎ ነው? ⚖️</b>\n\n"
             "<i>(የቀን ካሎሪ እና ፕሮቲን ለማወቅ ይረዳናል)</i>"
         )
-    await state.set_state(IntakeFSM.weight)
+    if state:
+        await state.set_state(IntakeFSM.weight)
     await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=get_weight_keyboard())
 
 
@@ -500,6 +590,8 @@ async def handle_weight_callback(callback: CallbackQuery, state: FSMContext, bot
         db.update_athlete_fields(user_id, weight_kg=weight_val, onboarding_state="WEIGHT_SET"),
         state.clear(),
     )
+    if not await _ensure_onboarding_fields(chat_id, user_id, athlete, ("gender", "age"), bot, state):
+        return
     await prompt_goal(chat_id, user_id, bot, athlete=athlete)
 
 
@@ -529,6 +621,8 @@ async def handle_weight_text(message: Message, state: FSMContext, bot: Bot):
         db.update_athlete_fields(user_id, weight_kg=weight_val, onboarding_state="WEIGHT_SET"),
         state.clear(),
     )
+    if not await _ensure_onboarding_fields(message.chat.id, user_id, athlete, ("gender", "age"), bot, state):
+        return
     await prompt_goal(message.chat.id, user_id, bot, athlete=athlete)
 
 
@@ -582,7 +676,7 @@ async def prompt_frequency(chat_id: int, user_id: int, bot: Bot, athlete: Option
 
 
 @router.callback_query(F.data.startswith("goal:"))
-async def handle_goal_choice(callback: CallbackQuery, bot: Bot):
+async def handle_goal_choice(callback: CallbackQuery, state: FSMContext, bot: Bot):
     asyncio.create_task(safe_answer(callback))
     asyncio.create_task(safe_delete(callback.message))
 
@@ -592,13 +686,26 @@ async def handle_goal_choice(callback: CallbackQuery, bot: Bot):
     fire_typing(bot, chat_id)
 
     athlete = await db.update_athlete_fields(user_id, primary_goal=goal, onboarding_state="GOAL_SET")
+    if not await _ensure_onboarding_fields(chat_id, user_id, athlete, ("gender", "age", "weight_kg"), bot, state):
+        return
     await prompt_frequency(chat_id, user_id, bot, athlete=athlete)
 
 
 # ---------------------------------------------------------
 # Deliberate Calibration Loop -> VIP Member Profile Card -> Commitment
 # ---------------------------------------------------------
-async def show_profile_and_commitment(chat_id: int, user_id: int, athlete: dict, bot: Bot, animate: bool = True):
+async def show_profile_and_commitment(
+    chat_id: int,
+    user_id: int,
+    athlete: Optional[dict],
+    bot: Bot,
+    animate: bool = True,
+    state: Optional[FSMContext] = None,
+):
+    if not await _ensure_onboarding_fields(
+        chat_id, user_id, athlete, ("gender", "weight_kg", "primary_goal", "days_per_week"), bot, state
+    ):
+        return
     is_female = athlete.get("gender") == "FEMALE"
     days = athlete.get("days_per_week") or 4
     if days not in (3, 4):
@@ -676,7 +783,7 @@ async def show_profile_and_commitment(chat_id: int, user_id: int, athlete: dict,
             f"📅 <b>Split:</b> {days}x / week\n"
             f"📦 <b>Plan:</b> {html.escape(format_plan_name(sku_assigned))}\n"
             "━━━━━━━━━━━━━\n"
-            "🔥 <b>The  is growing...</b>"
+            "🙌 <b>The community keeps growing...</b>"
         )
         fire_send(bot, settings.ADMIN_NEWUSER_GID, admin_notify_msg, parse_mode="HTML")
 
@@ -684,19 +791,19 @@ async def show_profile_and_commitment(chat_id: int, user_id: int, athlete: dict,
 
     if is_female:
         commitment_text = (
-            "ይሄንን ስሌት ወደ እውነተኛ ለውጥ ለመቀየር ፍጹም መሆን አያስፈልግም፣ ወጥ ሆነሽ አለማቆም ብቻ ነው።\n\n"
+            "ይሄንን መረጃ ወደ እውነተኛ ለውጥ ለመቀየር ፍጹም መሆን አያስፈልግም፣ ወጥ ሆነሽ አለማቆም ብቻ ነው።\n\n"
             "አንድ ቀን ቢያልፍሽም ሳታቆሚ ከኔ ጋር 8ቱን ሳምንት እስክንጨርስ ድረስ ለራስሽ ቃል ትገቢያለሽ? 🔥"
         )
     else:
         commitment_text = (
-            "ይሄንን ስሌት ወደ እውነተኛ ለውጥ ለመቀየር ፍጹም መሆን አያስፈልግም፣ ወጥ ሆነህ አለማቆም ብቻ ነው።\n\n"
+            "ይሄንን መረጃ ወደ እውነተኛ ለውጥ ለመቀየር ፍጹም መሆን አያስፈልግም፣ ወጥ ሆነህ አለማቆም ብቻ ነው።\n\n"
             "አንድ ቀን ቢያልፍህም ሳታቆም ከኔ ጋር 8ቱን ሳምንት እስክንጨርስ ድረስ ለራስህ ቃል ትገባለህ? 🔥"
         )
     await bot.send_message(chat_id, commitment_text, parse_mode="HTML", reply_markup=get_commitment_keyboard())
 
 
 @router.callback_query(F.data.startswith("freq:"))
-async def handle_freq_choice(callback: CallbackQuery, bot: Bot):
+async def handle_freq_choice(callback: CallbackQuery, state: FSMContext, bot: Bot):
     asyncio.create_task(safe_answer(callback))
     asyncio.create_task(safe_delete(callback.message))
 
@@ -710,24 +817,32 @@ async def handle_freq_choice(callback: CallbackQuery, bot: Bot):
         experience_level="INTERMEDIATE",
         onboarding_state="DIAGNOSTIC_READY",
     )
-    await show_profile_and_commitment(chat_id, user_id, athlete, bot, animate=True)
+    if not await _ensure_onboarding_fields(
+        chat_id, user_id, athlete, ("gender", "age", "weight_kg", "primary_goal", "days_per_week"), bot, state
+    ):
+        return
+    await show_profile_and_commitment(chat_id, user_id, athlete, bot, animate=True, state=state)
 
 
 # ---------------------------------------------------------
 # Commitment Micro-Yes -> Free PDF Reward (if present) -> 8-Week Pitch (CBE/BOA)
 # ---------------------------------------------------------
 @router.callback_query(F.data == "commit_YES")
-async def handle_commitment(callback: CallbackQuery, bot: Bot):
+async def handle_commitment(callback: CallbackQuery, state: FSMContext, bot: Bot):
     asyncio.create_task(safe_answer(callback))
     asyncio.create_task(safe_delete(callback.message))
 
     user_id = callback.from_user.id
     chat_id = callback.message.chat.id
     athlete = await db.get_athlete(user_id)
+    if not await _ensure_onboarding_fields(
+        chat_id, user_id, athlete, ("gender", "weight_kg", "primary_goal", "days_per_week"), bot, state
+    ):
+        return
 
-    is_female = bool(athlete and athlete.get("gender") == "FEMALE")
-    raw_goal = athlete.get("primary_goal", "BOOTY_CURVES") if athlete else "BOOTY_CURVES"
-    days = athlete.get("days_per_week", 4) if athlete else 4
+    is_female = athlete.get("gender") == "FEMALE"
+    raw_goal = athlete.get("primary_goal")
+    days = athlete.get("days_per_week")
     if days not in (3, 4):
         days = 4
 
@@ -757,9 +872,9 @@ async def handle_commitment(callback: CallbackQuery, bot: Bot):
         await asyncio.sleep(0.8)
     else:
         ready_msg = (
-            "ጥሩ ቆንጆዬ! ቃል ስለገባሽ አሁን ባለ 20 ገጹን የ 8-ሳምንት ፕላንሽን እንክፈት 👇"
+            "ጥሩ ቆንጆዬ! ቃል ስለገባሽ አሁን የ 8-ሳምንት ፕላንሽን እንክፈት 👇"
             if is_female else
-            "ጥሩ ወንድሜ! ቃል ስለገባህ አሁን ባለ 20 ገጹን የ 8-ሳምንት ፕላንህን እንክፈት 👇"
+            "ጥሩ ወንድሜ! ቃል ስለገባህ አሁን የ 8-ሳምንት ፕላንህን እንክፈት 👇"
         )
         await bot.send_message(chat_id, ready_msg, parse_mode="HTML", reply_markup=get_user_main_menu())
 
@@ -777,7 +892,7 @@ async def handle_commitment(callback: CallbackQuery, bot: Bot):
 # Stage 2: Dedicated Payment Page (When clicking "💳 ክፍያ ፈጽም")
 # ---------------------------------------------------------
 @router.callback_query(F.data == "open_payment_page")
-async def handle_open_payment_page(callback: CallbackQuery, bot: Bot):
+async def handle_open_payment_page(callback: CallbackQuery, state: FSMContext, bot: Bot):
     asyncio.create_task(safe_answer(callback))
     asyncio.create_task(safe_delete(callback.message))
 
@@ -785,8 +900,9 @@ async def handle_open_payment_page(callback: CallbackQuery, bot: Bot):
     chat_id = callback.message.chat.id
     athlete = await db.get_athlete(user_id)
 
-    if not athlete or not athlete.get("gender") or not athlete.get("primary_goal"):
-        await start_new_visitor_flow(callback.message, bot)
+    if not await _ensure_onboarding_fields(
+        chat_id, user_id, athlete, ("gender", "weight_kg", "primary_goal", "days_per_week"), bot, state
+    ):
         return
 
     is_female = athlete.get("gender") == "FEMALE"
@@ -815,8 +931,9 @@ async def handle_buy_now(callback: CallbackQuery, state: FSMContext, bot: Bot):
     chat_id = callback.message.chat.id
     athlete = await db.get_athlete(user_id)
 
-    if not athlete or not athlete.get("gender") or not athlete.get("primary_goal"):
-        await start_new_visitor_flow(callback.message, bot)
+    if not await _ensure_onboarding_fields(
+        chat_id, user_id, athlete, ("gender", "weight_kg", "primary_goal", "days_per_week"), bot, state
+    ):
         return
 
     is_female = athlete.get("gender") == "FEMALE"
@@ -845,7 +962,11 @@ async def handle_restart_flow(callback: CallbackQuery, state: FSMContext, bot: B
     user_id = callback.from_user.id
     await asyncio.gather(
         state.clear(),
-        db.reset_athlete_onboarding(user_id),
+        db.reset_athlete_onboarding(
+            user_id,
+            full_name=callback.from_user.full_name or "አባል",
+            username=callback.from_user.username,
+        ),
     )
     await start_new_visitor_flow(callback.message, bot)
 
@@ -857,13 +978,12 @@ async def handle_resume_onboarding(callback: CallbackQuery, state: FSMContext, b
 
     user_id = callback.from_user.id
     athlete = await db.get_athlete(user_id)
-    if not athlete:
-        await start_new_visitor_flow(callback.message, bot)
+    chat_id = callback.message.chat.id
+    if not await _ensure_onboarding_fields(chat_id, user_id, athlete, ("gender",), bot, state):
         return
 
     state_code = athlete.get("onboarding_state", "START")
     is_female = athlete.get("gender") == "FEMALE"
-    chat_id = callback.message.chat.id
 
     if state_code == "GENDER_SET":
         await prompt_age(chat_id, is_female, bot, state)
@@ -874,7 +994,7 @@ async def handle_resume_onboarding(callback: CallbackQuery, state: FSMContext, b
     elif state_code == "GOAL_SET":
         await prompt_frequency(chat_id, user_id, bot, athlete=athlete)
     elif state_code == "DIAGNOSTIC_READY":
-        await show_profile_and_commitment(chat_id, user_id, athlete, bot, animate=False)
+        await show_profile_and_commitment(chat_id, user_id, athlete, bot, animate=False, state=state)
     else:
         await start_new_visitor_flow(callback.message, bot)
 
@@ -894,14 +1014,14 @@ async def handle_send_receipt_guide(callback: CallbackQuery):
             "📸 <b>ደረሰኝ አላላክ፦</b>\n\n"
             "1. በ CBE ወይም በ BOA የከፈልሽበትን ማረጋገጫ Screenshot አድርጊ።\n"
             "2. ልክ እንደ ፎቶ ቀጥታ ወደዚህ ቻት ላኪው።\n"
-            "3. በ 1 እስከ 3 ደቂቃ ውስጥ አረጋግጬ ባለ 20 ገጹን ፕላንሽን PDF እልክልሻለሁ 🚀"
+            "3. በ 1 እስከ 3 ደቂቃ ውስጥ አረጋግጬ የ8ሳምንት እቅድሽን/ፕላንሽን PDF እልክልሻለሁ 🚀"
         )
     else:
         guide = (
             "📸 <b>ደረሰኝ አላላክ፦</b>\n\n"
             "1. በ CBE ወይም በ BOA የከፈልክበትን ማረጋገጫ Screenshot አድርግ።\n"
             "2. ልክ እንደ ፎቶ ቀጥታ ወደዚህ ቻት ላከው።\n"
-            "3. በ 1 እስከ 3 ደቂቃ ውስጥ አረጋግጬ ባለ 20 ገጹን ፕላንህን PDF እልክልሃለሁ 🚀"
+            "3. በ 1 እስከ 3 ደቂቃ ውስጥ አረጋግጬ የ8ሳምንት እቅድህን/ፕላንህን PDF እልክልሃለሁ 🚀"
         )
     await callback.message.answer(guide, parse_mode="HTML")
 
@@ -1097,6 +1217,12 @@ async def handle_checkin_days(callback: CallbackQuery, state: FSMContext):
         db.get_latest_checkin(user_id),
         state.clear(),
     )
+    if not athlete:
+        athlete = await db.upsert_athlete(
+            user_id,
+            callback.from_user.full_name or "አባል",
+            callback.from_user.username,
+        )
     is_female = bool(athlete and athlete.get("gender") == "FEMALE")
     start_w = float((athlete or {}).get("weight_kg") or weight)
     next_week = (last_checkin["week_number"] + 1) if last_checkin else 1

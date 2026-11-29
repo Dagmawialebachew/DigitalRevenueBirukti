@@ -135,6 +135,19 @@ class Database:
         """
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(query, *values)
+            if not row:
+                insert_cols = ["telegram_id", "full_name"] + list(fields.keys())
+                insert_vals = [telegram_id, "አባል"] + list(fields.values())
+                placeholders = ", ".join(f"${i}" for i in range(1, len(insert_vals) + 1))
+                update_sets = ", ".join(f"{col} = EXCLUDED.{col}" for col in fields.keys())
+                upsert_q = f"""
+                INSERT INTO athletes ({', '.join(insert_cols)})
+                VALUES ({placeholders})
+                ON CONFLICT (telegram_id) DO UPDATE
+                SET {update_sets}, last_interaction = CURRENT_TIMESTAMP
+                RETURNING *;
+                """
+                row = await conn.fetchrow(upsert_q, *insert_vals)
             if row:
                 result = dict(row)
                 self._set_cached_athlete(telegram_id, result)
@@ -506,10 +519,19 @@ class Database:
                 row = await conn.fetchrow("SELECT * FROM athletes WHERE LOWER(username) = LOWER($1);", clean_user)
             return dict(row) if row else None
 
-    async def reset_athlete_onboarding(self, telegram_id: int):
+    async def reset_athlete_onboarding(
+        self,
+        telegram_id: int,
+        full_name: str = "አባል",
+        username: Optional[str] = None,
+    ):
         query = """
-        UPDATE athletes
-        SET onboarding_state = 'START',
+        INSERT INTO athletes (telegram_id, full_name, username, onboarding_state)
+        VALUES ($1, $2, $3, 'START')
+        ON CONFLICT (telegram_id) DO UPDATE
+        SET full_name = COALESCE(NULLIF(EXCLUDED.full_name, 'አባል'), athletes.full_name),
+            username = COALESCE(EXCLUDED.username, athletes.username),
+            onboarding_state = 'START',
             gender = NULL,
             age = NULL,
             age_range = NULL,
@@ -518,11 +540,10 @@ class Database:
             days_per_week = NULL,
             experience_level = NULL,
             last_interaction = CURRENT_TIMESTAMP
-        WHERE telegram_id = $1
         RETURNING *;
         """
         async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(query, telegram_id)
+            row = await conn.fetchrow(query, telegram_id, full_name, username)
             if row:
                 self._set_cached_athlete(telegram_id, dict(row))
             else:

@@ -341,6 +341,37 @@ def test_anti_spam_middleware():
     print("✅ Test 9: Anti-spam concurrent double-tap & flood guard passed.")
 
 
+def test_missing_athlete_recovery():
+    from handlers.onboarding import _ensure_onboarding_fields
+
+    async def _run():
+        mock_bot = MagicMock()
+        mock_bot.send_message = AsyncMock()
+        mock_bot.send_chat_action = AsyncMock()
+        mock_state = MagicMock()
+        mock_state.clear = AsyncMock()
+        mock_state.set_state = AsyncMock()
+
+        # 1. None athlete -> apologizes warmly and asks Step 1 gender again
+        ok = await _ensure_onboarding_fields(123, 123, None, ("gender", "weight_kg"), mock_bot, mock_state)
+        assert ok is False
+        assert mock_state.clear.call_count == 1
+        sent = mock_bot.send_message.call_args[0][1]
+        assert "ይቅርታ" in sent and "Step 1/5" in sent
+
+        # 2. Has gender=FEMALE, missing weight_kg -> apologizes in Birukti's female voice and re-asks weight
+        mock_bot.send_message.reset_mock()
+        partial = {"gender": "FEMALE", "age_range": "25 - 34", "weight_kg": None}
+        ok2 = await _ensure_onboarding_fields(123, 123, partial, ("gender", "age", "weight_kg"), mock_bot, mock_state)
+        assert ok2 is False
+        sent_apology = mock_bot.send_message.call_args_list[0][0][1]
+        sent_reask = mock_bot.send_message.call_args_list[1][0][1]
+        assert "ይቅርታ ቆንጆዬ" in sent_apology and "Step 3/5" in sent_reask
+
+    asyncio.run(_run())
+    print("✅ Test 10: Missing-profile warm Birukti apology & step re-ask passed.")
+
+
 if __name__ == "__main__":
     print("Running Full Funnel & Optimization Integration Tests...")
     test_onboarding_extraction()
@@ -352,4 +383,5 @@ if __name__ == "__main__":
     test_router_handlers_and_hygiene()
     test_error_boundary_and_suppression()
     test_anti_spam_middleware()
-    print("\n🎉 ALL 9 INTEGRATION SUITES PASSED CLEANLY!")
+    test_missing_athlete_recovery()
+    print("\n🎉 ALL 10 INTEGRATION SUITES PASSED CLEANLY!")
