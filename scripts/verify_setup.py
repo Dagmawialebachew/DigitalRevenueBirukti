@@ -36,17 +36,22 @@ def main():
         p = os.path.join(settings.resolved_image_dir, img_name)
         print(f"  [{'OK' if os.path.exists(p) else 'MISSING'}] {img_name}")
 
-    print("\n3. OFFICIAL PDF DELIVERABLES (8 Core Plans + 1 Free Guide)")
+    print(f"\n3. OFFICIAL PDF DELIVERABLES ({len(CORE_SKUS)} Core Plans + 2 Free Guides)")
     pdf_dir = settings.resolved_pdf_dir
     os.makedirs(pdf_dir, exist_ok=True)
 
     present_count = 0
-    free_path = os.path.join(pdf_dir, "Biruktawit_Fitness_Foundation_Guide.pdf")
-    if os.path.exists(free_path):
-        present_count += 1
-        print("  [OK] Free Primer: Biruktawit_Fitness_Foundation_Guide.pdf (Ready)")
-    else:
-        print("  [WAITING] Free Primer: Biruktawit_Fitness_Foundation_Guide.pdf")
+    free_guides = [
+        "Free-Guide-ስብ-ማቅለጥ.pdf",
+        "Free-Guide-ጡንቻ-ግንባታ.pdf",
+    ]
+    for free_guide in free_guides:
+        guide_path = os.path.join(pdf_dir, free_guide)
+        if os.path.exists(guide_path):
+            present_count += 1
+            print(f"  [OK] Free Guide: {free_guide} (Ready)")
+        else:
+            print(f"  [MISSING] Free Guide: {free_guide}")
 
     for sku, canonical in CORE_SKUS:
         found = resolve_sku_pdf_path(sku)
@@ -56,7 +61,7 @@ def main():
         else:
             print(f"  [WAITING] {sku}: {canonical} (Not uploaded yet)")
 
-    print(f"\nPDF Summary: {present_count}/{len(CORE_SKUS) + 1} files present in static/pdfs/")
+    print(f"\nPDF Summary: {present_count}/{len(CORE_SKUS) + len(free_guides)} files present in static/pdfs/")
     print("=" * 60)
 
 

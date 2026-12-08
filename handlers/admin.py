@@ -34,12 +34,20 @@ PAY_PER_PAGE = 5
 
 _PRODUCT_DETAILS_MAP = {
     "BF-F-BC-3X": (
-        "👩 Female (Women)", "3 Days / Week", "🍑 ዳሌና መቀመጫ ማውጣት",
-        "Glute-focused lower body sculpting + waist shaping + core stability",
+        "👩 Female (Women)", "3 Days / Week", "🍑 ዳሌና መቀመጫ ማውጣት (Booty & Curves)",
+        "19-page dedicated Booty & Curves 3x protocol (Hip Thrust, Bulgarian Split Squat, RDL + Abs & Cycle guide)",
     ),
     "BF-F-BC-4X": (
-        "👩 Female (Women)", "4 Days / Week", "🍑 ዳሌና መቀመጫ ማውጣት",
-        "2x Glute/Lower focus + Upper tone + Full-body sculpt for balanced curves",
+        "👩 Female (Women)", "4 Days / Week", "✨ ሙሉ ሰውነት ማሳመር (Legacy 4x)",
+        "Legacy 4-day women's Lower/Upper program",
+    ),
+    "BF-F-MG-3X": (
+        "👩 Female (Women)", "3 Days / Week", "✨ ሙሉ ሰውነት ማሳመር (Muscle & Tone)",
+        "3-day full-body toning & lean hypertrophy program + Ethiopian food swaps",
+    ),
+    "BF-F-MG-4X": (
+        "👩 Female (Women)", "4 Days / Week", "✨ ሙሉ ሰውነት ማሳመር (Muscle & Tone)",
+        "4-day Lower/Upper hypertrophy split + glutes/core focus + nutrition guide",
     ),
     "BF-F-FL-3X": (
         "👩 Female (Women)", "3 Days / Week", "🔥 ቦርጭና ስብ መቀነስ",

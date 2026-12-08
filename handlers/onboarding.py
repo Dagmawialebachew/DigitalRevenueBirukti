@@ -41,6 +41,7 @@ from utils.tg_helpers import (
     format_plan_name,
     parse_age_callback,
     format_age_display,
+    resolve_sku_and_goal,
 )
 
 router = Router()
@@ -64,6 +65,16 @@ MENU_TEXTS = {
     "ℹ️ ስለ ብሩክቲ", "ℹ️ ስለ ብሩክታዊት (@gebdaw)",
 }
 
+FREE_GUIDE_FILES_BY_GOAL = {
+    "FAT_LOSS": "Free-Guide-ስብ-ማቅለጥ.pdf",
+    "MUSCLE_GAIN": "Free-Guide-ጡንቻ-ግንባታ.pdf",
+    "BOOTY_CURVES": "Free-Guide-ጡንቻ-ግንባታ.pdf",
+}
+FREE_GUIDE_TITLES = {
+    "Free-Guide-ስብ-ማቅለጥ.pdf": "ስብ ማቅለጥ",
+    "Free-Guide-ጡንቻ-ግንባታ.pdf": "ጡንቻ ግንባታ",
+}
+
 # In-memory Telegram file_id cache to avoid re-uploading bytes on every /start
 _cached_welcome_file_ids: list[str] = []
 
@@ -82,16 +93,40 @@ def extract_weight(text: str) -> float | None:
     return None
 
 
-def _resolve_sku_and_goal(is_female: bool, raw_goal: str, days: int) -> Tuple[str, str]:
-    """Map user gender, goal, and weekly days into one of the 8 core PDF SKUs."""
-    safe_days = 3 if days == 3 else 4
+def _get_free_guide_paths(primary_goal: Optional[str]) -> list[Tuple[str, str]]:
+    goals = [primary_goal] if primary_goal in FREE_GUIDE_FILES_BY_GOAL else ["FAT_LOSS", "MUSCLE_GAIN"]
+    guides = []
+    for goal in goals:
+        filename = FREE_GUIDE_FILES_BY_GOAL[goal]
+        path = os.path.join(settings.resolved_pdf_dir, filename)
+        if os.path.isfile(path):
+            guides.append((goal, path))
+    return guides
+
+
+def _build_free_guide_caption(filename: str, is_female: bool, full_name: str) -> str:
+    title = FREE_GUIDE_TITLES[os.path.basename(filename)]
+    name = html.escape(full_name.strip())
+    greeting = f"{name}፣ " if name else ""
     if is_female:
-        if raw_goal == "FAT_LOSS":
-            return f"BF-F-FL-{safe_days}X", "የሴቶች ስብ ማቅለጫ"
-        return f"BF-F-BC-{safe_days}X", "የሴቶች ዳሌና ቅርጽ"
-    if raw_goal == "FAT_LOSS":
-        return f"BF-M-FL-{safe_days}X", "የወንዶች ስብ ማቅለጫ"
-    return f"BF-M-MG-{safe_days}X", "የወንዶች ጡንቻ መገንቢያ"
+        return (
+            f"🎁 <b>{greeting}የ{title} ነፃ መመሪያሽ ይኸው!</b>\n\n"
+            "ለግብሽ የሚረዱ ተግባራዊ ምክሮችን የያዘውን PDF አውርደሽ ተጠቀሚ።"
+        )
+    if is_female is False:
+        return (
+            f"🎁 <b>{greeting}የ{title} ነፃ መመሪያህ ይኸው!</b>\n\n"
+            "ለግብህ የሚረዱ ተግባራዊ ምክሮችን የያዘውን PDF አውርደህ ተጠቀም።"
+        )
+    return (
+        f"🎁 <b>{greeting}የ{title} ነፃ መመሪያ ይኸው!</b>\n\n"
+        "PDF ፋይሉን አውርደው ይጠቀሙ።"
+    )
+
+
+def _resolve_sku_and_goal(is_female: bool, raw_goal: str, days: int) -> Tuple[str, str]:
+    """Map user gender, goal, and weekly days into one of the official PDF SKUs."""
+    return resolve_sku_and_goal(is_female, raw_goal, days)
 
 
 async def _get_or_create_pending_order(user_id: int, sku: str) -> str:
@@ -695,6 +730,15 @@ async def handle_goal_choice(callback: CallbackQuery, state: FSMContext, bot: Bo
     athlete = await db.update_athlete_fields(user_id, primary_goal=goal, onboarding_state="GOAL_SET")
     if not await _ensure_onboarding_fields(chat_id, user_id, athlete, ("gender", "age", "weight_kg"), bot, state):
         return
+    if athlete.get("gender") == "FEMALE" and goal == "BOOTY_CURVES":
+        athlete = await db.update_athlete_fields(
+            user_id,
+            days_per_week=3,
+            experience_level="INTERMEDIATE",
+            onboarding_state="DIAGNOSTIC_READY",
+        )
+        await show_profile_and_commitment(chat_id, user_id, athlete, bot, animate=True, state=state)
+        return
     await prompt_frequency(chat_id, user_id, bot, athlete=athlete)
 
 
@@ -714,7 +758,8 @@ async def show_profile_and_commitment(
     ):
         return
     is_female = athlete.get("gender") == "FEMALE"
-    days = athlete.get("days_per_week") or 4
+    raw_goal = athlete.get("primary_goal", "BOOTY_CURVES")
+    days = 3 if (is_female and raw_goal == "BOOTY_CURVES") else (athlete.get("days_per_week") or 4)
     if days not in (3, 4):
         days = 4
 
@@ -853,29 +898,23 @@ async def handle_commitment(callback: CallbackQuery, state: FSMContext, bot: Bot
     if days not in (3, 4):
         days = 4
 
-    free_guide_path = os.path.join(settings.resolved_pdf_dir, "Biruktawit_Fitness_Foundation_Guide.pdf")
+    free_guide_paths = _get_free_guide_paths(raw_goal)
 
-    if os.path.exists(free_guide_path):
+    if free_guide_paths:
         fire_typing(bot, chat_id, ChatAction.UPLOAD_DOCUMENT)
-        if is_female:
-            free_caption = (
-                "🎁 <b>ይሄ ላንቺ የላኩት ነፃ የፎርም መመሪያ ነው (Foundation PDF) 📖</b>\n\n"
-                "ቃል ስለገባሽ ደስ ብሎኛል፣ ጂም ስትገቢ ሳትጎጂ ትክክለኛውን ጡንቻ የምታሰሪበትን መመሪያ ከታች አውርጂው።\n\n"
-                "አሁን ደግሞ የሙሉውን 8-ሳምንት ፕላንሽን እንክፈት 👇"
+        for _, guide_path in free_guide_paths:
+            free_caption = _build_free_guide_caption(
+                guide_path,
+                is_female,
+                athlete.get("full_name") or callback.from_user.full_name or "",
             )
-        else:
-            free_caption = (
-                "🎁 <b>ይሄ ላንተ የላኩት ነፃ የፎርም መመሪያ ነው (Foundation PDF) 📖</b>\n\n"
-                "ቃል ስለገባህ ደስ ብሎኛል፣ ጂም ስትገባ ሳትጎዳ ትክክለኛውን ጡንቻ የምታሰራበትን መመሪያ ከታች አውርደው።\n\n"
-                "አሁን ደግሞ የሙሉውን 8-ሳምንት ፕላንህን እንክፈት 👇"
+            await bot.send_document(
+                chat_id,
+                document=FSInputFile(guide_path),
+                caption=free_caption,
+                parse_mode="HTML",
+                reply_markup=get_user_main_menu(),
             )
-        await bot.send_document(
-            chat_id,
-            document=FSInputFile(free_guide_path),
-            caption=free_caption,
-            parse_mode="HTML",
-            reply_markup=get_user_main_menu(),
-        )
         await asyncio.sleep(0.8)
     else:
         ready_msg = (
@@ -1031,7 +1070,16 @@ async def handle_resume_onboarding(callback: CallbackQuery, state: FSMContext, b
     elif state_code == "WEIGHT_SET":
         await prompt_goal(chat_id, user_id, bot, athlete=athlete)
     elif state_code == "GOAL_SET":
-        await prompt_frequency(chat_id, user_id, bot, athlete=athlete)
+        if is_female and athlete.get("primary_goal") == "BOOTY_CURVES":
+            athlete = await db.update_athlete_fields(
+                user_id,
+                days_per_week=3,
+                experience_level="INTERMEDIATE",
+                onboarding_state="DIAGNOSTIC_READY",
+            )
+            await show_profile_and_commitment(chat_id, user_id, athlete, bot, animate=False, state=state)
+        else:
+            await prompt_frequency(chat_id, user_id, bot, athlete=athlete)
     elif state_code == "DIAGNOSTIC_READY":
         await show_profile_and_commitment(chat_id, user_id, athlete, bot, animate=False, state=state)
     else:
@@ -1148,24 +1196,23 @@ async def route_menu_action(message: Message, text: str, bot: Bot = None):
         await message.answer(payment_text, parse_mode="HTML", reply_markup=payment_kb)
 
     elif "ነፃ መመሪያ" in text:
-        free_guide_path = os.path.join(settings.resolved_pdf_dir, "Biruktawit_Fitness_Foundation_Guide.pdf")
-        if os.path.exists(free_guide_path):
-            if has_gender and is_female:
-                free_msg = (
-                    "🎁 <b>የብሩክታዊት ነፃ የፎርም መመሪያ (PDF)</b>\n\n"
-                    "ጂም ስትገቢ ሳትጎጂ ትክክለኛውን ጡንቻ ለማሰራት የሚረዱ ህጎች አሉበት፣ አውርደሽ ተመልከቺው 👇"
+        free_guide_paths = _get_free_guide_paths(athlete.get("primary_goal"))
+        if free_guide_paths:
+            for _, guide_path in free_guide_paths:
+                free_msg = _build_free_guide_caption(
+                    guide_path,
+                    is_female if has_gender else None,
+                    athlete.get("full_name") or message.from_user.full_name or "",
                 )
-            elif has_gender:
-                free_msg = (
-                    "🎁 <b>የብሩክታዊት ነፃ የፎርም መመሪያ (PDF)</b>\n\n"
-                    "ጂም ስትገባ ሳትጎዳ ትክክለኛውን ጡንቻ ለማሰራት የሚረዱ ህጎች አሉበት፣ አውርደህ ተመልከተው 👇"
+                await message.answer_document(
+                    document=FSInputFile(guide_path),
+                    caption=free_msg,
+                    parse_mode="HTML",
+                    reply_markup=get_user_main_menu(),
                 )
-            else:
-                free_msg = "🎁 <b>የብሩክታዊት ነፃ የፎርም መመሪያ (PDF)</b>\n\nአውርደው ይመልከቱት 👇"
-            await message.answer_document(document=FSInputFile(free_guide_path), caption=free_msg, parse_mode="HTML")
         else:
             await message.answer(
-                "🎁 ነፃው የፎርም መመሪያ PDF በዝግጅት ላይ ነው፣ በቅርቡ እዚህ ይለቀቃል!",
+                "🎁 ነፃ መመሪያው አሁን ሊላክ አልቻለም። እባክዎ ቆይተው እንደገና ይሞክሩ።",
                 parse_mode="HTML",
             )
 

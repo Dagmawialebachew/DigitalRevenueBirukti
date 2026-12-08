@@ -1,4 +1,4 @@
-"""Reset test DB rows, remove phantom SKUs, seed all 8 PDFs, and cache bot-bound Telegram file_ids."""
+"""Safely sync PDF catalog entries, ensure check-in tables exist, and cache bot-bound file_ids without wiping live users."""
 
 import argparse
 import asyncio
@@ -29,6 +29,21 @@ ALTER TABLE workout_catalog ADD COLUMN IF NOT EXISTS weekly_split JSONB NOT NULL
 ALTER TABLE workout_catalog ADD COLUMN IF NOT EXISTS exercises JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE workout_catalog ADD COLUMN IF NOT EXISTS nutrition_formula JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE workout_catalog ADD COLUMN IF NOT EXISTS telegram_file_id TEXT;
+
+CREATE TABLE IF NOT EXISTS athlete_checkin_weeks (
+    athlete_id BIGINT NOT NULL REFERENCES athletes(telegram_id),
+    week_start DATE NOT NULL,
+    PRIMARY KEY (athlete_id, week_start)
+);
+
+CREATE TABLE IF NOT EXISTS weekly_checkin_reminders (
+    athlete_id BIGINT NOT NULL REFERENCES athletes(telegram_id),
+    week_start DATE NOT NULL,
+    claim_token UUID NOT NULL,
+    claimed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sent_at TIMESTAMP WITH TIME ZONE,
+    PRIMARY KEY (athlete_id, week_start)
+);
 """
 
 
@@ -44,26 +59,23 @@ def _resolve_upload_chat_id() -> int:
     return 0
 
 
-async def run_sync(reset_test_data: bool = True, upload_file_ids: bool = True):
+async def run_sync(upload_file_ids: bool = True, only_skus: set[str] | None = None):
     await db.connect()
     try:
         async with db.pool.acquire() as conn:
-            print("1. Ensuring Option A columns on workout_catalog...")
+            print("1. Ensuring Option A columns on workout_catalog and weekly check-in tables...")
             await conn.execute(ALTER_CATALOG_SQL)
 
-            if reset_test_data:
-                print("2. Resetting test athletes/orders/checkins/payouts and deleting phantom SKUs...")
-                await conn.execute(
-                    "TRUNCATE TABLE payout_ledger, athlete_checkins, orders, athletes RESTART IDENTITY CASCADE;"
-                )
             deleted = await conn.execute(
-                "DELETE FROM workout_catalog WHERE sku = ANY($1::text[]);",
+                "DELETE FROM workout_catalog WHERE sku = ANY($1::text[]) "
+                "AND NOT EXISTS (SELECT 1 FROM orders WHERE orders.sku = workout_catalog.sku);",
                 list(PHANTOM_SKUS),
             )
-            print(f"   Removed phantom SKUs: {deleted}")
+            print(f"   Removed unreferenced phantom SKUs: {deleted}")
 
-        print("3. Upserting all 8 official Amharic PDF programs...")
-        for item in CATALOG_PROGRAMS:
+        items_to_sync = [item for item in CATALOG_PROGRAMS if not only_skus or item["sku"] in only_skus]
+        print(f"2. Upserting {len(items_to_sync)} official Amharic PDF programs (preserving all live users & orders)...")
+        for item in items_to_sync:
             abs_pdf = os.path.join(BASE_DIR, item["pdf_path"])
             if not os.path.exists(abs_pdf):
                 raise FileNotFoundError(f"Missing PDF file on disk: {abs_pdf}")
@@ -75,10 +87,10 @@ async def run_sync(reset_test_data: bool = True, upload_file_ids: bool = True):
             if not target_chat:
                 print("   [SKIP] No admin/group chat ID configured to cache Telegram file_ids.")
             else:
-                print(f"4. Caching bot-specific Telegram file_ids via chat {target_chat}...")
+                print(f"3. Caching bot-specific Telegram file_ids via chat {target_chat}...")
                 bot = Bot(token=settings.BOT_TOKEN)
                 try:
-                    for item in CATALOG_PROGRAMS:
+                    for item in items_to_sync:
                         sku = item["sku"]
                         abs_pdf = os.path.join(BASE_DIR, item["pdf_path"])
                         sent = await bot.send_document(
@@ -99,7 +111,7 @@ async def run_sync(reset_test_data: bool = True, upload_file_ids: bool = True):
                     await bot.session.close()
 
         rows = await db.list_active_products()
-        print("\n5. Final workout_catalog verification:")
+        print("\n4. Final workout_catalog verification:")
         for r in rows:
             has_fid = bool(r.get("telegram_file_id"))
             ex_days = len((r.get("exercises") or {}).get("days", []))
@@ -113,8 +125,8 @@ async def run_sync(reset_test_data: bool = True, upload_file_ids: bool = True):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Sync 8 Amharic PDFs to workout_catalog")
-    parser.add_argument("--no-reset", action="store_true", help="Skip truncating athletes/orders/checkins/payouts")
+    parser = argparse.ArgumentParser(description="Safely sync Amharic PDFs to workout_catalog without wiping data")
     parser.add_argument("--skip-upload", action="store_true", help="Skip uploading PDFs to cache Telegram file_ids")
+    parser.add_argument("--sku", action="append", help="Limit sync/upload to specific SKU(s)")
     args = parser.parse_args()
-    asyncio.run(run_sync(reset_test_data=not args.no_reset, upload_file_ids=not args.skip_upload))
+    asyncio.run(run_sync(upload_file_ids=not args.skip_upload, only_skus=set(args.sku) if args.sku else None))

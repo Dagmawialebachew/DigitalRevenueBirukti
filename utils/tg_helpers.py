@@ -9,8 +9,10 @@ from aiogram.types import CallbackQuery, Message
 logger = logging.getLogger(__name__)
 
 _PLAN_NAME_MAP = {
-    "BF-F-BC-3X": "የ8 ሳምንት የሴቶች ዳሌና ቅርጽ ማውጫ እቅድ (3 ቀን)",
-    "BF-F-BC-4X": "የ8 ሳምንት የሴቶች ዳሌና ቅርጽ ማውጫ እቅድ (4 ቀን)",
+    "BF-F-BC-3X": "የ8 ሳምንት የሴቶች ዳሌና ቅርጽ (Booty & Curves) እቅድ (3 ቀን)",
+    "BF-F-BC-4X": "የ8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (4 ቀን)",
+    "BF-F-MG-3X": "የ8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (3 ቀን)",
+    "BF-F-MG-4X": "የ8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (4 ቀን)",
     "BF-F-FL-3X": "የ8 ሳምንት የሴቶች ስብ ማቅለጫ እቅድ (3 ቀን)",
     "BF-F-FL-4X": "የ8 ሳምንት የሴቶች ስብ ማቅለጫ እቅድ (4 ቀን)",
     "BF-M-MG-3X": "የ8 ሳምንት የወንዶች ጡንቻ መገንቢያ እቅድ (3 ቀን)",
@@ -18,6 +20,21 @@ _PLAN_NAME_MAP = {
     "BF-M-FL-3X": "የ8 ሳምንት የወንዶች ስብ ማቅለጫ እቅድ (3 ቀን)",
     "BF-M-FL-4X": "የ8 ሳምንት የወንዶች ስብ ማቅለጫ እቅድ (4 ቀን)",
 }
+
+
+def resolve_sku_and_goal(is_female: bool, raw_goal: Optional[str], days: Optional[int]) -> tuple[str, str]:
+    """Map gender, goal, and weekly frequency into an official catalog SKU and Amharic label."""
+    goal = (raw_goal or ("BOOTY_CURVES" if is_female else "MUSCLE_GAIN")).strip().upper()
+    safe_days = 3 if days == 3 else 4
+    if is_female:
+        if goal == "FAT_LOSS":
+            return f"BF-F-FL-{safe_days}X", "የሴቶች ስብ ማቅለጫ"
+        if goal == "MUSCLE_GAIN":
+            return f"BF-F-MG-{safe_days}X", "የሴቶች ሙሉ ሰውነት ማሳመር"
+        return "BF-F-BC-3X", "የሴቶች ዳሌና ቅርጽ"
+    if goal == "FAT_LOSS":
+        return f"BF-M-FL-{safe_days}X", "የወንዶች ስብ ማቅለጫ"
+    return f"BF-M-MG-{safe_days}X", "የወንዶች ጡንቻ መገንቢያ"
 
 
 _AGE_RANGE_MAP = {

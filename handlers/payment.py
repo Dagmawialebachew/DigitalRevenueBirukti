@@ -7,7 +7,7 @@ from database.db import db
 from config import settings
 from services.verifier import extract_transaction_reference
 from keyboards.admin_kb import get_admin_review_keyboard
-from utils.tg_helpers import format_plan_name
+from utils.tg_helpers import format_plan_name, resolve_sku_and_goal
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -22,13 +22,12 @@ def _payment_target_chats() -> list[int]:
 
 def _auto_resolve_sku(athlete: dict | None) -> str:
     if not athlete:
-        return "BF-F-BC-4X"
+        return "BF-F-BC-3X"
     is_fem = athlete.get("gender") == "FEMALE"
     raw_goal = athlete.get("primary_goal") or ("BOOTY_CURVES" if is_fem else "MUSCLE_GAIN")
-    days = 3 if athlete.get("days_per_week") == 3 else 4
-    if is_fem:
-        return f"BF-F-FL-{days}X" if raw_goal == "FAT_LOSS" else f"BF-F-BC-{days}X"
-    return f"BF-M-FL-{days}X" if raw_goal == "FAT_LOSS" else f"BF-M-MG-{days}X"
+    days = 3 if (is_fem and raw_goal == "BOOTY_CURVES") else (3 if athlete.get("days_per_week") == 3 else 4)
+    sku, _ = resolve_sku_and_goal(is_fem, raw_goal, days)
+    return sku
 
 
 async def process_receipt_submission(

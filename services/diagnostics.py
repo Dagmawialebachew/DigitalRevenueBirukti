@@ -1,7 +1,7 @@
 import html
 from typing import Dict, Any
 from database.catalog_data import CATALOG_BY_SKU
-from utils.tg_helpers import format_age_display
+from utils.tg_helpers import format_age_display, resolve_sku_and_goal
 
 
 def _round_50(value: float) -> int:
@@ -13,10 +13,8 @@ def _round_5(value: float) -> int:
 
 
 def _resolve_plan_sku(gender: str, goal: str, days: int) -> str:
-    safe_days = 3 if days == 3 else 4
-    if gender == "FEMALE":
-        return f"BF-F-FL-{safe_days}X" if goal == "FAT_LOSS" else f"BF-F-BC-{safe_days}X"
-    return f"BF-M-FL-{safe_days}X" if goal == "FAT_LOSS" else f"BF-M-MG-{safe_days}X"
+    sku, _ = resolve_sku_and_goal(gender == "FEMALE", goal, days)
+    return sku
 
 
 def generate_athlete_diagnostic_card(athlete: Dict[str, Any], user_id: int) -> str:
@@ -28,7 +26,7 @@ def generate_athlete_diagnostic_card(athlete: Dict[str, Any], user_id: int) -> s
     gender = athlete.get("gender", "FEMALE")
     weight = float(athlete.get("weight_kg") or 60.0)
     goal = athlete.get("primary_goal", "BOOTY_CURVES")
-    days = int(athlete.get("days_per_week") or 4)
+    days = 3 if (gender == "FEMALE" and goal == "BOOTY_CURVES") else int(athlete.get("days_per_week") or 4)
 
     client_code = f"BF-{user_id % 10000:04d}"
     gender_icon = "👩 ሴት" if gender == "FEMALE" else "👨 ወንድ"

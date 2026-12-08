@@ -104,11 +104,12 @@ CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_payout_settlement ON payout_ledger(settlement_status);
 CREATE INDEX IF NOT EXISTS idx_checkins_athlete ON athlete_checkins(athlete_id);
 
--- Seed 8 core workout catalog programs matching static/pdfs/ if not exists
+-- Seed 9 core workout catalog programs matching static/pdfs/ if not exists
 INSERT INTO workout_catalog (sku, title, title_am, gender, goal, supported_goals, days_per_week, price_etb, page_count, pdf_path)
 VALUES
-    ('BF-F-BC-3X', '8-Week Women Muscle & Shape (3x/Week)', 'የ8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (3 ቀን)', 'FEMALE', 'BOOTY_CURVES', '["BOOTY_CURVES", "MUSCLE_GAIN"]'::jsonb, 3, 950, 19, 'static/pdfs/የ 8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (3 ቀን በሳምንት).pdf'),
-    ('BF-F-BC-4X', '8-Week Women Muscle & Shape (4x/Week)', 'የ8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (4 ቀን)', 'FEMALE', 'BOOTY_CURVES', '["BOOTY_CURVES", "MUSCLE_GAIN"]'::jsonb, 4, 950, 20, 'static/pdfs/የ 8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (4 ቀን በሳምንት).pdf'),
+    ('BF-F-BC-3X', '8-Week Women Booty & Curves Plan (3x/Week)', 'የ8 ሳምንት የሴቶች Booty & Curves እቅድ (3 ቀን)', 'FEMALE', 'BOOTY_CURVES', '["BOOTY_CURVES"]'::jsonb, 3, 950, 19, 'static/pdfs/የ 8 ሳምንት የሴቶች Booty & Curves እቅድ (3 ቀን በሳምንት).pdf'),
+    ('BF-F-MG-3X', '8-Week Women Muscle & Shape (3x/Week)', 'የ8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (3 ቀን)', 'FEMALE', 'MUSCLE_GAIN', '["MUSCLE_GAIN"]'::jsonb, 3, 950, 19, 'static/pdfs/የ 8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (3 ቀን በሳምንት).pdf'),
+    ('BF-F-MG-4X', '8-Week Women Muscle & Shape (4x/Week)', 'የ8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (4 ቀን)', 'FEMALE', 'MUSCLE_GAIN', '["MUSCLE_GAIN"]'::jsonb, 4, 950, 20, 'static/pdfs/የ 8 ሳምንት የሴቶች ጡንቻ ማሳደጊያ እቅድ (4 ቀን በሳምንት).pdf'),
     ('BF-F-FL-3X', '8-Week Women Fat Loss & Recomp (3x/Week)', 'የ8 ሳምንት የሴቶች ስብ ማቅለጫ እቅድ (3 ቀን)', 'FEMALE', 'FAT_LOSS', '["FAT_LOSS"]'::jsonb, 3, 950, 19, 'static/pdfs/የ 8 ሳምንት የሴቶች ስብ ማቅለጫ እቅድ (3 ቀን በሳምንት).pdf'),
     ('BF-F-FL-4X', '8-Week Women Fat Loss & Recomp (4x/Week)', 'የ8 ሳምንት የሴቶች ስብ ማቅለጫ እቅድ (4 ቀን)', 'FEMALE', 'FAT_LOSS', '["FAT_LOSS"]'::jsonb, 4, 950, 20, 'static/pdfs/የ 8 ሳምንት የሴቶች ስብ ማቅለጫ እቅድ (4 ቀን በሳምንት).pdf'),
     ('BF-M-MG-3X', '8-Week Men Lean Muscle Gain (3x/Week)', 'የ8 ሳምንት የወንዶች ጡንቻ መገንቢያ እቅድ (3 ቀን)', 'MALE', 'MUSCLE_GAIN', '["MUSCLE_GAIN"]'::jsonb, 3, 950, 19, 'static/pdfs/የ 8 ሳምንት የወንዶች ጡንቻ ማሳደጊያ እቅድ (3 ቀን በሳምንት).pdf'),

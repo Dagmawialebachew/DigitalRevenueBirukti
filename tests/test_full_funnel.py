@@ -13,6 +13,7 @@ from handlers.admin import router as admin_router
 from handlers.onboarding import (
     extract_age,
     extract_weight,
+    _get_free_guide_paths,
     _build_pitch_text,
     _build_payment_page_text,
     router as onboarding_router,
@@ -47,6 +48,23 @@ def test_onboarding_extraction():
     print("✅ Test 1: Age & Weight natural regex extraction passed.")
 
 
+def test_goal_specific_free_guides():
+    fat_loss = _get_free_guide_paths("FAT_LOSS")
+    muscle_gain = _get_free_guide_paths("MUSCLE_GAIN")
+    booty_curves = _get_free_guide_paths("BOOTY_CURVES")
+    no_goal = _get_free_guide_paths(None)
+
+    assert [os.path.basename(path) for _, path in fat_loss] == ["Free-Guide-ስብ-ማቅለጥ.pdf"]
+    assert [os.path.basename(path) for _, path in muscle_gain] == ["Free-Guide-ጡንቻ-ግንባታ.pdf"]
+    assert [os.path.basename(path) for _, path in booty_curves] == ["Free-Guide-ጡንቻ-ግንባታ.pdf"]
+    assert [os.path.basename(path) for _, path in no_goal] == [
+        "Free-Guide-ስብ-ማቅለጥ.pdf",
+        "Free-Guide-ጡንቻ-ግንባታ.pdf",
+    ]
+    assert all(os.path.isfile(path) for _, path in no_goal)
+    print("✅ Test: Goal-specific free-guide mapping and asset availability passed.")
+
+
 def test_diagnostics_generation():
     from utils.tg_helpers import format_plan_name, parse_age_callback, format_age_display
     from keyboards.user_kb import get_age_keyboard
@@ -63,7 +81,7 @@ def test_diagnostics_generation():
         "age_range": "18 - 24",
         "weight_kg": 62.0,
         "primary_goal": "BOOTY_CURVES",
-        "days_per_week": 4,
+        "days_per_week": 3,
     }
     card = generate_athlete_diagnostic_card(athlete_data, 2841)
     assert "BF-2841" in card
@@ -72,6 +90,7 @@ def test_diagnostics_generation():
     assert "21" not in card  # Never show guessed midpoint on card when range was chosen
     assert "ዳሌና መቀመጫ ማውጣት" in card
     assert "Booty" not in card
+    assert "በሳምንት 3 ቀን" in card
     assert "ወገብ ማጥበብ" in card
     assert "kcal" in card and " - " in card
     assert "97.2%" not in card
@@ -87,8 +106,10 @@ def test_diagnostics_generation():
     assert "25 - 34" in fatloss_card
     assert "ቦርጭና ስብ መቀነስ" in fatloss_card
     assert "ቦርጭ እና የስብ መጠን መቀነስ" in fatloss_card
+    assert "BF-" not in format_plan_name("BF-F-BC-3X")
+    assert "Booty & Curves" in format_plan_name("BF-F-BC-3X")
+    assert "BF-" not in format_plan_name("BF-F-MG-4X")
     assert "BF-" not in format_plan_name("BF-F-BC-4X")
-    assert "የሴቶች ዳሌና ቅርጽ" in format_plan_name("BF-F-BC-4X")
     print("✅ Test 2: Exact age range, Amharic diagnostics card & plan naming passed.")
 
 
@@ -515,9 +536,73 @@ def test_sunday_checkin_schedule_boundaries():
     print("✅ Test 11: Addis Ababa Sunday check-in schedule boundaries passed.")
 
 
+def test_booty_auto_skip_and_catalog_routing():
+    from database.catalog_data import CATALOG_BY_SKU
+    from database.db import db
+    from handlers.onboarding import handle_goal_choice
+    from services.deliverer import resolve_sku_pdf_path
+    from utils.tg_helpers import resolve_sku_and_goal
+
+    assert resolve_sku_and_goal(True, "BOOTY_CURVES", 4)[0] == "BF-F-BC-3X"
+    assert resolve_sku_and_goal(True, "MUSCLE_GAIN", 3)[0] == "BF-F-MG-3X"
+    assert resolve_sku_and_goal(True, "MUSCLE_GAIN", 4)[0] == "BF-F-MG-4X"
+    assert CATALOG_BY_SKU["BF-F-BC-3X"]["page_count"] == 19
+    pdf_path = resolve_sku_pdf_path("BF-F-BC-3X")
+    assert pdf_path.endswith("የ 8 ሳምንት የሴቶች Booty & Curves እቅድ (3 ቀን በሳምንት).pdf")
+
+    async def _run():
+        orig_update = db.update_athlete_fields
+        athlete_after_goal = {
+            "telegram_id": 777,
+            "gender": "FEMALE",
+            "age": 24,
+            "age_range": "18 - 24",
+            "weight_kg": 60.0,
+            "primary_goal": "BOOTY_CURVES",
+            "days_per_week": 3,
+        }
+        db.update_athlete_fields = AsyncMock(return_value=athlete_after_goal)
+
+        def make_cb(goal_code: str):
+            cb = MagicMock()
+            cb.data = f"goal:{goal_code}"
+            cb.from_user = MagicMock(id=777)
+            cb.answer = AsyncMock()
+            cb.message = MagicMock()
+            cb.message.chat = MagicMock(id=777)
+            cb.message.delete = AsyncMock()
+            return cb
+
+        bot = MagicMock()
+        bot.send_chat_action = AsyncMock()
+        state = MagicMock()
+
+        try:
+            with patch("handlers.onboarding.prompt_frequency", new_callable=AsyncMock) as p_freq, \
+                 patch("handlers.onboarding.show_profile_and_commitment", new_callable=AsyncMock) as p_prof:
+                await handle_goal_choice(make_cb("BOOTY_CURVES"), state, bot)
+                p_freq.assert_not_awaited()
+                p_prof.assert_awaited_once()
+                assert db.update_athlete_fields.await_args_list[-1].kwargs["days_per_week"] == 3
+
+            db.update_athlete_fields.reset_mock()
+            db.update_athlete_fields.return_value = {**athlete_after_goal, "primary_goal": "MUSCLE_GAIN"}
+            with patch("handlers.onboarding.prompt_frequency", new_callable=AsyncMock) as p_freq, \
+                 patch("handlers.onboarding.show_profile_and_commitment", new_callable=AsyncMock) as p_prof:
+                await handle_goal_choice(make_cb("MUSCLE_GAIN"), state, bot)
+                p_freq.assert_awaited_once()
+                p_prof.assert_not_awaited()
+        finally:
+            db.update_athlete_fields = orig_update
+
+    asyncio.run(_run())
+    print("✅ Test 12: Female Booty auto-skip (3x) and dedicated Booty & Curves PDF passed.")
+
+
 if __name__ == "__main__":
     print("Running Full Funnel & Optimization Integration Tests...")
     test_onboarding_extraction()
+    test_goal_specific_free_guides()
     test_diagnostics_generation()
     test_anti_fraud_verifier()
     test_split_threshold_engine()
@@ -529,4 +614,5 @@ if __name__ == "__main__":
     test_anti_spam_middleware()
     test_missing_athlete_recovery()
     test_sunday_checkin_schedule_boundaries()
-    print("\n🎉 ALL 12 INTEGRATION SUITES PASSED CLEANLY!")
+    test_booty_auto_skip_and_catalog_routing()
+    print("\n🎉 ALL 14 INTEGRATION SUITES PASSED CLEANLY!")
