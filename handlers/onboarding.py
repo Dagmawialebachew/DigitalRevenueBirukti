@@ -130,10 +130,30 @@ def _resolve_sku_and_goal(is_female: bool, raw_goal: str, days: int) -> Tuple[st
     return resolve_sku_and_goal(is_female, raw_goal, days)
 
 
+async def _reject_if_already_paid(chat_id: int, user_id: int, is_female: bool, bot: Bot) -> bool:
+    """Return True and notify member if they already have an active verified/delivered plan."""
+    if not await db.get_active_order(user_id):
+        return False
+    already_msg = (
+        "የ 8-ሳምንት ፕላንሽ አስቀድሞ ተከፍቷል! ከታች <b>'🏋️‍♀️ የኔ ፕላን'</b> የሚለውን ተጫኚ ✅"
+        if is_female else
+        "የ 8-ሳምንት ፕላንህ አስቀድሞ ተከፍቷል! ከታች <b>'🏋️‍♀️ የኔ ፕላን'</b> የሚለውን ተጫን ✅"
+    )
+    await bot.send_message(chat_id, already_msg, parse_mode="HTML", reply_markup=get_user_main_menu())
+    return True
+
+
 async def _get_or_create_pending_order(user_id: int, sku: str) -> str:
-    """Reuse an existing pending order for the same SKU or create a fresh one."""
+    """Reuse an active pending order (even if awaiting review) instead of creating duplicates."""
     pending = await db.get_latest_pending_order(user_id)
-    if pending and pending.get("sku") == sku and not pending.get("receipt_file_id"):
+    if pending:
+        if not pending.get("receipt_file_id") and pending.get("sku") != sku:
+            async with db.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE orders SET sku = $1 WHERE order_id = $2;",
+                    sku,
+                    pending["order_id"],
+                )
         return pending["order_id"]
     order_id = f"ORD-{uuid.uuid4().hex[:8].upper()}"
     await db.create_order(order_id, user_id, sku, settings.DEFAULT_PRICE_ETB)
@@ -765,6 +785,9 @@ async def show_profile_and_commitment(
     ):
         return
     is_female = athlete.get("gender") == "FEMALE"
+    if await _reject_if_already_paid(chat_id, user_id, is_female, bot):
+        return
+
     raw_goal = athlete.get("primary_goal", "BOOTY_CURVES")
     days = 3 if (is_female and raw_goal == "BOOTY_CURVES") else (athlete.get("days_per_week") or 4)
     if days not in (3, 4):
@@ -969,6 +992,9 @@ async def handle_open_payment_page(callback: CallbackQuery, state: FSMContext, b
         return
 
     is_female = athlete.get("gender") == "FEMALE"
+    if await _reject_if_already_paid(chat_id, user_id, is_female, bot):
+        return
+
     raw_goal = athlete.get("primary_goal", "BOOTY_CURVES")
     days = athlete.get("days_per_week") or 4
     sku, _ = _resolve_sku_and_goal(is_female, raw_goal, days)
@@ -1007,6 +1033,9 @@ async def handle_promo_599_claim(callback: CallbackQuery, bot: Bot):
         )
 
     is_female = athlete.get("gender") == "FEMALE"
+    if await _reject_if_already_paid(chat_id, user_id, is_female, bot):
+        return
+
     if expires_ts and int(time.time()) > expires_ts:
         expired_text = (
             f"⏰ የ 599 ብር የ 24 ሰዓት ቅናሽ ጊዜ አብቅቷል። አሁን ፕላንሽን በመደበኛው {settings.DEFAULT_PRICE_ETB} ብር መክፈት ትችያለሽ 👇"
@@ -1052,6 +1081,9 @@ async def handle_buy_now(callback: CallbackQuery, state: FSMContext, bot: Bot):
         return
 
     is_female = athlete.get("gender") == "FEMALE"
+    if await _reject_if_already_paid(chat_id, user_id, is_female, bot):
+        return
+
     raw_goal = athlete.get("primary_goal", "BOOTY_CURVES")
     days = athlete.get("days_per_week") or 4
     sku, _ = _resolve_sku_and_goal(is_female, raw_goal, days)
@@ -1062,58 +1094,6 @@ async def handle_buy_now(callback: CallbackQuery, state: FSMContext, bot: Bot):
     )
 
     pay_text = _build_payment_page_text(is_female, sku)
-    payment_kb = get_payment_action_keyboard(settings.CBE_ACCOUNT, settings.BOA_ACCOUNT)
-    await bot.send_message(chat_id, pay_text, parse_mode="HTML", reply_markup=payment_kb)
-
-
-@router.callback_query(F.data.startswith("promo_599:"))
-async def handle_promo_599_claim(callback: CallbackQuery, bot: Bot):
-    await safe_answer(callback)
-    try:
-        await callback.message.edit_reply_markup(reply_markup=None)
-    except Exception:
-        pass
-
-    try:
-        expires_ts = int(callback.data.split(":")[1])
-    except (IndexError, ValueError):
-        expires_ts = 0
-
-    user_id = callback.from_user.id
-    chat_id = callback.message.chat.id
-    athlete = await db.get_athlete(user_id)
-    if not athlete:
-        athlete = await db.upsert_athlete(
-            user_id,
-            callback.from_user.full_name or "አባል",
-            callback.from_user.username,
-        )
-
-    is_female = athlete.get("gender") == "FEMALE"
-    if expires_ts and int(time.time()) > expires_ts:
-        expired_text = (
-            f"⏰ የ 599 ብር የ 24 ሰዓት ቅናሽ ጊዜ አብቅቷል። አሁን ፕላንሽን በመደበኛው {settings.DEFAULT_PRICE_ETB} ብር መክፈት ትችያለሽ 👇"
-            if is_female else
-            f"⏰ የ 599 ብር የ 24 ሰዓት ቅናሽ ጊዜ አብቅቷል። አሁን ፕላንህን በመደበኛው {settings.DEFAULT_PRICE_ETB} ብር መክፈት ትችላለህ 👇"
-        )
-        await bot.send_message(
-            chat_id,
-            expired_text,
-            parse_mode="HTML",
-            reply_markup=get_offer_cta_keyboard(settings.DEFAULT_PRICE_ETB),
-        )
-        return
-
-    raw_goal = athlete.get("primary_goal") or ("BOOTY_CURVES" if is_female else "MUSCLE_GAIN")
-    days = athlete.get("days_per_week") or (3 if (is_female and raw_goal == "BOOTY_CURVES") else 4)
-    sku, _ = _resolve_sku_and_goal(is_female, raw_goal, days)
-
-    await asyncio.gather(
-        db.upsert_pending_promo_order(user_id, sku, 599),
-        db.update_athlete_fields(user_id, onboarding_state="CHECKOUT_PITCHED"),
-    )
-
-    pay_text = _build_payment_page_text(is_female, sku, price_etb=599)
     payment_kb = get_payment_action_keyboard(settings.CBE_ACCOUNT, settings.BOA_ACCOUNT)
     await bot.send_message(chat_id, pay_text, parse_mode="HTML", reply_markup=payment_kb)
 

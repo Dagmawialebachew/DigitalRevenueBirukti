@@ -12,24 +12,60 @@ async def record_verified_payout(order_id: str, amount_etb: int) -> Dict[str, An
     """
     async with db.pool.acquire() as conn:
         async with conn.transaction():
-            # 1. Atomic status lock: only one caller can move PENDING -> VERIFIED
-            locked = await conn.fetchrow(
+            # 1. Row-lock target order first and serialize per-athlete approvals
+            target = await conn.fetchrow(
+                """
+                SELECT order_id, athlete_id, sku, amount_etb, status
+                FROM orders
+                WHERE order_id = $1
+                FOR UPDATE;
+                """,
+                order_id,
+            )
+            if not target or target["status"] != "PENDING":
+                return {"already_processed": True}
+
+            await conn.execute("SELECT pg_advisory_xact_lock($1);", int(target["athlete_id"]))
+
+            existing_paid = await conn.fetchrow(
+                """
+                SELECT order_id
+                FROM orders
+                WHERE athlete_id = $1
+                  AND sku = $2
+                  AND status IN ('VERIFIED', 'DELIVERED')
+                  AND order_id <> $3
+                ORDER BY COALESCE(verified_at, created_at) ASC
+                LIMIT 1;
+                """,
+                target["athlete_id"],
+                target["sku"],
+                order_id,
+            )
+            if existing_paid:
+                await conn.execute(
+                    "UPDATE orders SET status = 'REJECTED' WHERE order_id = $1;",
+                    order_id,
+                )
+                return {
+                    "already_paid_member": True,
+                    "existing_order_id": existing_paid["order_id"],
+                }
+
+            await conn.execute(
                 """
                 UPDATE orders
                 SET status = 'VERIFIED', verified_at = CURRENT_TIMESTAMP
-                WHERE order_id = $1 AND status = 'PENDING'
-                RETURNING order_id, athlete_id, amount_etb;
+                WHERE order_id = $1 AND status = 'PENDING';
                 """,
-                order_id
+                order_id,
             )
-            if not locked:
-                return {"already_processed": True}
 
-            # 2. Total historical completed sales count
-            prior_sales = await conn.fetchval(
-                "SELECT COUNT(*) FROM payout_ledger;"
+            # 2. Monotonic sale number (gap-safe if any duplicate payout row is ever removed)
+            max_sale = await conn.fetchval(
+                "SELECT COALESCE(MAX(sale_number), 0) FROM payout_ledger;"
             )
-            current_sale_num = prior_sales + 1
+            current_sale_num = int(max_sale) + 1
             gross = Decimal(amount_etb)
 
             # 3. Threshold determination

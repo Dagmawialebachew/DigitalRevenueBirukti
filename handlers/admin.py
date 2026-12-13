@@ -483,6 +483,27 @@ async def handle_admin_approve(callback: CallbackQuery, bot: Bot):
         return
 
     payout_info = await record_verified_payout(order_id, order["amount_etb"])
+    if payout_info.get("already_paid_member"):
+        existing_oid = payout_info.get("existing_order_id") or "existing order"
+        await safe_answer(
+            callback,
+            f"Duplicate prevented! Member already approved in {existing_oid}.",
+            show_alert=True,
+        )
+        base_caption = html.escape(callback.message.caption or "")
+        try:
+            await callback.message.edit_caption(
+                caption=(
+                    f"{base_caption}\n\n"
+                    f"❌ <b>DUPLICATE REJECTED</b> (Already approved in <code>{html.escape(existing_oid)}</code>)"
+                ),
+                parse_mode="HTML",
+                reply_markup=None,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to edit duplicate caption cleanly: {e}")
+        return
+
     if payout_info.get("already_processed"):
         await safe_answer(callback, "Order was already processed by another admin.", show_alert=True)
         return

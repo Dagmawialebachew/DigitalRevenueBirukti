@@ -640,9 +640,11 @@ def test_promo_599_flow():
 
     async def _run():
         orig_get = db.get_athlete
+        orig_active = db.get_active_order
         orig_upsert_promo = db.upsert_pending_promo_order
         orig_update_fields = db.update_athlete_fields
         db.get_athlete = AsyncMock(return_value=fem_athlete)
+        db.get_active_order = AsyncMock(return_value=None)
         db.upsert_pending_promo_order = AsyncMock(return_value="ORD-PROMO599")
         db.update_athlete_fields = AsyncMock(return_value=fem_athlete)
 
@@ -671,13 +673,70 @@ def test_promo_599_flow():
             db.upsert_pending_promo_order.assert_not_awaited()
             expired_html = bot.send_message.call_args[0][1]
             assert "ጊዜ አብቅቷል" in expired_html and "950 ብር" in expired_html
+
+            # Already paid user tapping promo must NOT open checkout again
+            bot.send_message.reset_mock()
+            db.upsert_pending_promo_order.reset_mock()
+            db.get_active_order = AsyncMock(return_value={"order_id": "ORD-PAID1", "sku": "BF-F-BC-3X", "status": "DELIVERED"})
+            await handle_promo_599_claim(make_cb(future_ts), bot)
+            db.upsert_pending_promo_order.assert_not_awaited()
+            assert "አስቀድሞ ተከፍቷል" in bot.send_message.call_args[0][1]
         finally:
             db.get_athlete = orig_get
+            db.get_active_order = orig_active
             db.upsert_pending_promo_order = orig_upsert_promo
             db.update_athlete_fields = orig_update_fields
 
     asyncio.run(_run())
     print("✅ Test 13: 599 ETB 24-hour promo copy, order lock & expiry fallback passed.")
+
+
+def test_duplicate_payment_and_approval_guards():
+    from config import settings
+    from database.db import db
+    from handlers.admin import handle_admin_approve
+    from handlers.onboarding import _get_or_create_pending_order
+
+    async def _run():
+        orig_pending = db.get_latest_pending_order
+        orig_create = db.create_order
+        orig_get_order = db.get_order
+        try:
+            # 1. Pending order WITH receipt_file_id must be reused (never spawn a second ORD-...)
+            db.get_latest_pending_order = AsyncMock(
+                return_value={"order_id": "ORD-FIRST", "sku": "BF-F-FL-4X", "receipt_file_id": "FILE-123"}
+            )
+            db.create_order = AsyncMock()
+            reused_id = await _get_or_create_pending_order(5226581771, "BF-F-FL-4X")
+            assert reused_id == "ORD-FIRST"
+            db.create_order.assert_not_awaited()
+
+            # 2. Admin approve on duplicate pending order returns alert and edits caption as DUPLICATE REJECTED
+            db.get_order = AsyncMock(
+                return_value={"order_id": "ORD-DUP950", "athlete_id": 5226581771, "amount_etb": 950, "status": "PENDING"}
+            )
+            cb = MagicMock()
+            cb.data = "adm_app:ORD-DUP950"
+            cb.from_user = MagicMock(id=settings.admin_ids_list[0], first_name="Dag", full_name="Dag")
+            cb.answer = AsyncMock()
+            cb.message = MagicMock()
+            cb.message.caption = "Money In"
+            cb.message.edit_caption = AsyncMock()
+            bot = MagicMock()
+
+            with patch("handlers.admin.record_verified_payout", new_callable=AsyncMock, return_value={"already_paid_member": True, "existing_order_id": "ORD-599OK"}), \
+                 patch("handlers.admin.deliver_workout_program", new_callable=AsyncMock) as deliver_mock:
+                await handle_admin_approve(cb, bot)
+                deliver_mock.assert_not_awaited()
+                assert "ORD-599OK" in cb.answer.call_args.kwargs["text"]
+                assert "DUPLICATE REJECTED" in cb.message.edit_caption.call_args.kwargs["caption"]
+        finally:
+            db.get_latest_pending_order = orig_pending
+            db.create_order = orig_create
+            db.get_order = orig_get_order
+
+    asyncio.run(_run())
+    print("✅ Test 14: Duplicate pending-order reuse & duplicate admin-approval guard passed.")
 
 
 if __name__ == "__main__":
@@ -697,4 +756,5 @@ if __name__ == "__main__":
     test_sunday_checkin_schedule_boundaries()
     test_booty_auto_skip_and_catalog_routing()
     test_promo_599_flow()
-    print("\n🎉 ALL 15 INTEGRATION SUITES PASSED CLEANLY!")
+    test_duplicate_payment_and_approval_guards()
+    print("\n🎉 ALL 16 INTEGRATION SUITES PASSED CLEANLY!")

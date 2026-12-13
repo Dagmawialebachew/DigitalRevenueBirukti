@@ -374,17 +374,29 @@ class Database:
             row = await conn.fetchrow(query, athlete_id)
             return dict(row) if row else None
 
+    async def get_active_order(self, athlete_id: int) -> Optional[Dict[str, Any]]:
+        query = """
+        SELECT * FROM orders
+        WHERE athlete_id = $1 AND status IN ('VERIFIED', 'DELIVERED')
+        ORDER BY COALESCE(verified_at, created_at) DESC
+        LIMIT 1;
+        """
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(query, athlete_id)
+            return dict(row) if row else None
+
     async def upsert_pending_promo_order(self, athlete_id: int, sku: str, amount_etb: int) -> str:
-        """Reuse latest unpaid pending order and lock promo pricing, or create a new one."""
+        """Reuse latest pending order (never spawn a second one) and lock promo pricing."""
         pending = await self.get_latest_pending_order(athlete_id)
-        if pending and not pending.get("receipt_file_id"):
-            async with self.pool.acquire() as conn:
-                await conn.execute(
-                    "UPDATE orders SET sku = $1, amount_etb = $2, created_at = CURRENT_TIMESTAMP WHERE order_id = $3;",
-                    sku,
-                    amount_etb,
-                    pending["order_id"],
-                )
+        if pending:
+            if not pending.get("receipt_file_id"):
+                async with self.pool.acquire() as conn:
+                    await conn.execute(
+                        "UPDATE orders SET sku = $1, amount_etb = $2, created_at = CURRENT_TIMESTAMP WHERE order_id = $3;",
+                        sku,
+                        amount_etb,
+                        pending["order_id"],
+                    )
             return pending["order_id"]
 
         order_id = f"ORD-{uuid.uuid4().hex[:8].upper()}"

@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS weekly_checkin_reminders (
 CREATE INDEX IF NOT EXISTS idx_athletes_state ON athletes(onboarding_state);
 CREATE INDEX IF NOT EXISTS idx_orders_athlete ON orders(athlete_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_one_verified_per_athlete_sku ON orders(athlete_id, sku) WHERE status IN ('VERIFIED', 'DELIVERED');
 CREATE INDEX IF NOT EXISTS idx_payout_settlement ON payout_ledger(settlement_status);
 CREATE INDEX IF NOT EXISTS idx_checkins_athlete ON athlete_checkins(athlete_id);
 

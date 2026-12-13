@@ -51,47 +51,48 @@ async def process_receipt_submission(
     txn_ref = extract_transaction_reference(caption_text)
 
     pending_order = await db.get_latest_pending_order(user_id)
+    active_order = await db.get_active_order(user_id)
     is_update = False
+
+    if active_order:
+        if pending_order and pending_order.get("sku") == active_order.get("sku"):
+            async with db.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE orders SET status = 'REJECTED' WHERE order_id = $1 AND status = 'PENDING';",
+                    pending_order["order_id"],
+                )
+        # Paid member sent an image -> forward straight to payment group for visibility anyway
+        safe_name = html.escape(full_name)
+        safe_uname = f"@{html.escape(username)}" if username else "N/A"
+        plan_label = html.escape(format_plan_name(active_order["sku"]))
+        fwd_caption = (
+            "🖼️ <b>IMAGE FROM ACTIVE MEMBER</b>\n\n"
+            f"👤 <b>Member:</b> {safe_name} ({safe_uname})\n"
+            f"🆔 <b>Telegram ID:</b> <code>{user_id}</code>\n"
+            f"📦 <b>Active Plan:</b> {plan_label}\n"
+        )
+        if caption_text:
+            fwd_caption += f"📝 <b>Caption:</b> <i>{html.escape(caption_text[:300])}</i>\n"
+
+        for chat_id in _payment_target_chats():
+            try:
+                if is_document:
+                    await bot.send_document(chat_id=chat_id, document=file_id, caption=fwd_caption, parse_mode="HTML")
+                else:
+                    await bot.send_photo(chat_id=chat_id, photo=file_id, caption=fwd_caption, parse_mode="HTML")
+            except Exception as e:
+                logger.error(f"Failed forwarding active member image to {chat_id}: {e}")
+
+        ack = (
+            "ፎቶሽን ተቀብለናል ቆንጆዬ! ✅"
+            if is_female else
+            "ፎቶህን ተቀብለናል ወንድሜ! ✅"
+        )
+        await message.answer(ack, parse_mode="HTML")
+        return
 
     # Auto-create a pending order if the user uploaded a slip directly before reaching checkout
     if not pending_order:
-        async with db.pool.acquire() as conn:
-            active_order = await conn.fetchrow(
-                "SELECT sku FROM orders WHERE athlete_id = $1 AND status IN ('VERIFIED', 'DELIVERED') ORDER BY created_at DESC LIMIT 1;",
-                user_id,
-            )
-
-        if active_order:
-            # Paid member sent an image -> forward straight to payment group for visibility anyway
-            safe_name = html.escape(full_name)
-            safe_uname = f"@{html.escape(username)}" if username else "N/A"
-            plan_label = html.escape(format_plan_name(active_order["sku"]))
-            fwd_caption = (
-                "🖼️ <b>IMAGE FROM ACTIVE MEMBER</b>\n\n"
-                f"👤 <b>Member:</b> {safe_name} ({safe_uname})\n"
-                f"🆔 <b>Telegram ID:</b> <code>{user_id}</code>\n"
-                f"📦 <b>Active Plan:</b> {plan_label}\n"
-            )
-            if caption_text:
-                fwd_caption += f"📝 <b>Caption:</b> <i>{html.escape(caption_text[:300])}</i>\n"
-
-            for chat_id in _payment_target_chats():
-                try:
-                    if is_document:
-                        await bot.send_document(chat_id=chat_id, document=file_id, caption=fwd_caption, parse_mode="HTML")
-                    else:
-                        await bot.send_photo(chat_id=chat_id, photo=file_id, caption=fwd_caption, parse_mode="HTML")
-                except Exception as e:
-                    logger.error(f"Failed forwarding active member image to {chat_id}: {e}")
-
-            ack = (
-                "ፎቶሽን ተቀብለናል ቆንጆዬ! ✅"
-                if is_female else
-                "ፎቶህን ተቀብለናል ወንድሜ! ✅"
-            )
-            await message.answer(ack, parse_mode="HTML")
-            return
-
         sku = _auto_resolve_sku(athlete)
         order_id = f"ORD-{uuid.uuid4().hex[:8].upper()}"
         pending_order = await db.create_order(order_id, user_id, sku, settings.DEFAULT_PRICE_ETB)
