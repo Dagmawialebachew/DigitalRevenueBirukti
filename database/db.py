@@ -374,6 +374,41 @@ class Database:
             row = await conn.fetchrow(query, athlete_id)
             return dict(row) if row else None
 
+    async def upsert_pending_promo_order(self, athlete_id: int, sku: str, amount_etb: int) -> str:
+        """Reuse latest unpaid pending order and lock promo pricing, or create a new one."""
+        pending = await self.get_latest_pending_order(athlete_id)
+        if pending and not pending.get("receipt_file_id"):
+            async with self.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE orders SET sku = $1, amount_etb = $2, created_at = CURRENT_TIMESTAMP WHERE order_id = $3;",
+                    sku,
+                    amount_etb,
+                    pending["order_id"],
+                )
+            return pending["order_id"]
+
+        order_id = f"ORD-{uuid.uuid4().hex[:8].upper()}"
+        await self.create_order(order_id, athlete_id, sku, amount_etb)
+        return order_id
+
+    async def get_unpaid_athletes(self, excluded_ids: Optional[set[int]] = None) -> List[Dict[str, Any]]:
+        """Return all registered users with no VERIFIED or DELIVERED order."""
+        excluded = sorted(excluded_ids or ())
+        query = """
+        SELECT a.*
+        FROM athletes a
+        WHERE NOT EXISTS (
+            SELECT 1 FROM orders o
+            WHERE o.athlete_id = a.telegram_id
+              AND o.status IN ('VERIFIED', 'DELIVERED')
+        )
+        AND NOT (a.telegram_id = ANY($1::bigint[]))
+        ORDER BY a.created_at ASC;
+        """
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(query, excluded)
+            return [dict(r) for r in rows]
+
     async def check_txn_replay(self, txn_ref: str) -> Optional[Dict[str, Any]]:
         if not txn_ref:
             return None

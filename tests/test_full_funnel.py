@@ -231,6 +231,7 @@ def test_router_handlers_and_hygiene():
         "handlers/admin.py",
         "services/diagnostics.py",
         "services/deliverer.py",
+        "services/promo.py",
         "services/recovery.py",
         "middlewares/anti_spam.py",
         "middlewares/error_handler.py",
@@ -599,6 +600,86 @@ def test_booty_auto_skip_and_catalog_routing():
     print("✅ Test 12: Female Booty auto-skip (3x) and dedicated Booty & Curves PDF passed.")
 
 
+def test_promo_599_flow():
+    import time
+    from database.db import db
+    from handlers.onboarding import handle_promo_599_claim
+    from services.promo import build_promo_599_message
+
+    future_ts = int(time.time()) + 3600
+    past_ts = int(time.time()) - 60
+
+    fem_athlete = {
+        "telegram_id": 8001,
+        "full_name": "Meron Kebede",
+        "gender": "FEMALE",
+        "weight_kg": 60.0,
+        "primary_goal": "BOOTY_CURVES",
+        "days_per_week": 3,
+        "onboarding_state": "CHECKOUT_PITCHED",
+    }
+    fem_text, fem_kb = build_promo_599_message(fem_athlete, future_ts)
+    assert "ሰላም Meron ቆንጆዬ" in fem_text
+    assert "የአመጋገብ መመሪያ" in fem_text
+    assert "የአመጋገብ እቅድ" not in fem_text
+    assert "<s>950 ብር</s>" in fem_text and "<code>599 ብር</code>" in fem_text
+    assert fem_kb.inline_keyboard[0][0].callback_data == f"promo_599:{future_ts}"
+
+    male_athlete = {
+        "telegram_id": 8002,
+        "full_name": "Dawit",
+        "gender": "MALE",
+        "weight_kg": 74,
+        "primary_goal": "FAT_LOSS",
+        "days_per_week": 4,
+        "onboarding_state": "CHECKOUT_PITCHED",
+    }
+    male_text, _ = build_promo_599_message(male_athlete, future_ts)
+    assert "ሰላም Dawit ወንድሜ" in male_text
+    assert "የአመጋገብ መመሪያ" in male_text
+
+    async def _run():
+        orig_get = db.get_athlete
+        orig_upsert_promo = db.upsert_pending_promo_order
+        orig_update_fields = db.update_athlete_fields
+        db.get_athlete = AsyncMock(return_value=fem_athlete)
+        db.upsert_pending_promo_order = AsyncMock(return_value="ORD-PROMO599")
+        db.update_athlete_fields = AsyncMock(return_value=fem_athlete)
+
+        bot = MagicMock()
+        bot.send_message = AsyncMock()
+
+        def make_cb(ts_val: int):
+            cb = MagicMock()
+            cb.data = f"promo_599:{ts_val}"
+            cb.from_user = MagicMock(id=8001, full_name="Meron Kebede", username="meron")
+            cb.answer = AsyncMock()
+            cb.message = MagicMock()
+            cb.message.chat = MagicMock(id=8001)
+            cb.message.edit_reply_markup = AsyncMock()
+            return cb
+
+        try:
+            await handle_promo_599_claim(make_cb(future_ts), bot)
+            db.upsert_pending_promo_order.assert_awaited_once_with(8001, "BF-F-BC-3X", 599)
+            sent_html = bot.send_message.call_args[0][1]
+            assert "599 ብር" in sent_html and "1000033231273" in sent_html
+
+            bot.send_message.reset_mock()
+            db.upsert_pending_promo_order.reset_mock()
+            await handle_promo_599_claim(make_cb(past_ts), bot)
+            db.upsert_pending_promo_order.assert_not_awaited()
+            expired_html = bot.send_message.call_args[0][1]
+            assert "ጊዜ አብቅቷል" in expired_html and "950 ብር" in expired_html
+        finally:
+            db.get_athlete = orig_get
+            db.upsert_pending_promo_order = orig_upsert_promo
+            db.update_athlete_fields = orig_update_fields
+
+    asyncio.run(_run())
+    print("✅ Test 13: 599 ETB 24-hour promo copy, order lock & expiry fallback passed.")
+
+
 if __name__ == "__main__":
     print("Running Full Funnel & Optimization Integration Tests...")
     test_onboarding_extraction()
@@ -615,4 +696,5 @@ if __name__ == "__main__":
     test_missing_athlete_recovery()
     test_sunday_checkin_schedule_boundaries()
     test_booty_auto_skip_and_catalog_routing()
-    print("\n🎉 ALL 14 INTEGRATION SUITES PASSED CLEANLY!")
+    test_promo_599_flow()
+    print("\n🎉 ALL 15 INTEGRATION SUITES PASSED CLEANLY!")

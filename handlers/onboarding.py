@@ -3,6 +3,7 @@ import html
 import logging
 import os
 import re
+import time
 import uuid
 from typing import Optional, Tuple
 
@@ -176,14 +177,20 @@ def _build_pitch_text(is_female: bool, goal_name: str) -> str:
     )
 
 
-def _build_payment_page_text(is_female: bool, sku: str) -> str:
+def _build_payment_page_text(is_female: bool, sku: str, price_etb: Optional[int] = None) -> str:
     """Stage 2: Dedicated clean bank copy page (CBE & BOA only, direct screenshot instruction)."""
-    price = settings.DEFAULT_PRICE_ETB
+    regular_price = settings.DEFAULT_PRICE_ETB
+    price = int(price_etb) if price_etb is not None else regular_price
     plan_label = html.escape(format_plan_name(sku))
     cbe_acc = html.escape(settings.CBE_ACCOUNT)
     cbe_holder = html.escape(settings.CBE_ACCOUNT_HOLDER)
     boa_acc = html.escape(settings.BOA_ACCOUNT)
     boa_holder = html.escape(settings.BOA_ACCOUNT_HOLDER)
+
+    if price < regular_price:
+        price_line = f"<s>{regular_price} ብር</s> ➡️ <code>{price} ብር</code> (ልዩ የ 24 ሰዓት ቅናሽ)"
+    else:
+        price_line = f"<code>{price} ብር</code>"
 
     tail = (
         "📸 <b>ክፍያውን እንደጨረሽ የደረሰኙን Screenshot እዚህ ላኪ!</b>\n"
@@ -197,7 +204,7 @@ def _build_payment_page_text(is_female: bool, sku: str) -> str:
         "💳 <b>የመክፈያ ባንክ አካውንቶች</b>\n"
         "━━━━━━━━━━━━━━━━\n"
         f"📦 <b>ፕላን:</b> {plan_label}\n"
-        f"💰 <b>ክፍያ:</b> <code>{price} ብር</code>\n\n"
+        f"💰 <b>ክፍያ:</b> {price_line}\n\n"
         f"🏦 <b>ንግድ ባንክ (CBE):</b> <code>{cbe_acc}</code>\n"
         f"👤 <b>ስም:</b> {cbe_holder}\n\n"
         f"🏦 <b>አቢሲኒያ ባንክ (BOA):</b> <code>{boa_acc}</code>\n"
@@ -976,6 +983,58 @@ async def handle_open_payment_page(callback: CallbackQuery, state: FSMContext, b
     await bot.send_message(chat_id, pay_text, parse_mode="HTML", reply_markup=payment_kb)
 
 
+@router.callback_query(F.data.startswith("promo_599:"))
+async def handle_promo_599_claim(callback: CallbackQuery, bot: Bot):
+    await safe_answer(callback)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+
+    try:
+        expires_ts = int(callback.data.split(":")[1])
+    except (IndexError, ValueError):
+        expires_ts = 0
+
+    user_id = callback.from_user.id
+    chat_id = callback.message.chat.id
+    athlete = await db.get_athlete(user_id)
+    if not athlete:
+        athlete = await db.upsert_athlete(
+            user_id,
+            callback.from_user.full_name or "አባል",
+            callback.from_user.username,
+        )
+
+    is_female = athlete.get("gender") == "FEMALE"
+    if expires_ts and int(time.time()) > expires_ts:
+        expired_text = (
+            f"⏰ የ 599 ብር የ 24 ሰዓት ቅናሽ ጊዜ አብቅቷል። አሁን ፕላንሽን በመደበኛው {settings.DEFAULT_PRICE_ETB} ብር መክፈት ትችያለሽ 👇"
+            if is_female else
+            f"⏰ የ 599 ብር የ 24 ሰዓት ቅናሽ ጊዜ አብቅቷል። አሁን ፕላንህን በመደበኛው {settings.DEFAULT_PRICE_ETB} ብር መክፈት ትችላለህ 👇"
+        )
+        await bot.send_message(
+            chat_id,
+            expired_text,
+            parse_mode="HTML",
+            reply_markup=get_offer_cta_keyboard(settings.DEFAULT_PRICE_ETB),
+        )
+        return
+
+    raw_goal = athlete.get("primary_goal") or ("BOOTY_CURVES" if is_female else "MUSCLE_GAIN")
+    days = athlete.get("days_per_week") or (3 if (is_female and raw_goal == "BOOTY_CURVES") else 4)
+    sku, _ = _resolve_sku_and_goal(is_female, raw_goal, days)
+
+    await asyncio.gather(
+        db.upsert_pending_promo_order(user_id, sku, 599),
+        db.update_athlete_fields(user_id, onboarding_state="CHECKOUT_PITCHED"),
+    )
+
+    pay_text = _build_payment_page_text(is_female, sku, price_etb=599)
+    payment_kb = get_payment_action_keyboard(settings.CBE_ACCOUNT, settings.BOA_ACCOUNT)
+    await bot.send_message(chat_id, pay_text, parse_mode="HTML", reply_markup=payment_kb)
+
+
 # ---------------------------------------------------------
 # Buy Now Callback (From Menu -> "🔥 8-ሳምንቱን ልጀምር")
 # ---------------------------------------------------------
@@ -1003,6 +1062,58 @@ async def handle_buy_now(callback: CallbackQuery, state: FSMContext, bot: Bot):
     )
 
     pay_text = _build_payment_page_text(is_female, sku)
+    payment_kb = get_payment_action_keyboard(settings.CBE_ACCOUNT, settings.BOA_ACCOUNT)
+    await bot.send_message(chat_id, pay_text, parse_mode="HTML", reply_markup=payment_kb)
+
+
+@router.callback_query(F.data.startswith("promo_599:"))
+async def handle_promo_599_claim(callback: CallbackQuery, bot: Bot):
+    await safe_answer(callback)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+
+    try:
+        expires_ts = int(callback.data.split(":")[1])
+    except (IndexError, ValueError):
+        expires_ts = 0
+
+    user_id = callback.from_user.id
+    chat_id = callback.message.chat.id
+    athlete = await db.get_athlete(user_id)
+    if not athlete:
+        athlete = await db.upsert_athlete(
+            user_id,
+            callback.from_user.full_name or "አባል",
+            callback.from_user.username,
+        )
+
+    is_female = athlete.get("gender") == "FEMALE"
+    if expires_ts and int(time.time()) > expires_ts:
+        expired_text = (
+            f"⏰ የ 599 ብር የ 24 ሰዓት ቅናሽ ጊዜ አብቅቷል። አሁን ፕላንሽን በመደበኛው {settings.DEFAULT_PRICE_ETB} ብር መክፈት ትችያለሽ 👇"
+            if is_female else
+            f"⏰ የ 599 ብር የ 24 ሰዓት ቅናሽ ጊዜ አብቅቷል። አሁን ፕላንህን በመደበኛው {settings.DEFAULT_PRICE_ETB} ብር መክፈት ትችላለህ 👇"
+        )
+        await bot.send_message(
+            chat_id,
+            expired_text,
+            parse_mode="HTML",
+            reply_markup=get_offer_cta_keyboard(settings.DEFAULT_PRICE_ETB),
+        )
+        return
+
+    raw_goal = athlete.get("primary_goal") or ("BOOTY_CURVES" if is_female else "MUSCLE_GAIN")
+    days = athlete.get("days_per_week") or (3 if (is_female and raw_goal == "BOOTY_CURVES") else 4)
+    sku, _ = _resolve_sku_and_goal(is_female, raw_goal, days)
+
+    await asyncio.gather(
+        db.upsert_pending_promo_order(user_id, sku, 599),
+        db.update_athlete_fields(user_id, onboarding_state="CHECKOUT_PITCHED"),
+    )
+
+    pay_text = _build_payment_page_text(is_female, sku, price_etb=599)
     payment_kb = get_payment_action_keyboard(settings.CBE_ACCOUNT, settings.BOA_ACCOUNT)
     await bot.send_message(chat_id, pay_text, parse_mode="HTML", reply_markup=payment_kb)
 
@@ -1175,6 +1286,12 @@ async def route_menu_action(message: Message, text: str, bot: Bot = None):
         cbe_holder = html.escape(settings.CBE_ACCOUNT_HOLDER)
         boa_acc = html.escape(settings.BOA_ACCOUNT)
         boa_holder = html.escape(settings.BOA_ACCOUNT_HOLDER)
+        pending = await db.get_latest_pending_order(user_id)
+        display_price = settings.DEFAULT_PRICE_ETB
+        if pending and int(pending.get("amount_etb") or 0) == 599 and pending.get("created_at"):
+            age_secs = time.time() - pending["created_at"].timestamp()
+            if age_secs <= 24 * 3600:
+                display_price = 599
 
         if has_gender and is_female:
             tail = "ክፍያ እንደፈጸምሽ ደረሰኙን Screenshot አድርገሽ እዚህ ላኪልኝ!"
@@ -1185,7 +1302,7 @@ async def route_menu_action(message: Message, text: str, bot: Bot = None):
 
         payment_text = (
             "💳 <b>የመክፈያ ባንክ አካውንቶች፦</b>\n\n"
-            f"💰 <b>ዋጋ:</b> <code>{settings.DEFAULT_PRICE_ETB} ብር</code>\n\n"
+            f"💰 <b>ዋጋ:</b> <code>{display_price} ብር</code>\n\n"
             f"🏦 <b>ንግድ ባንክ (CBE):</b> <code>{cbe_acc}</code>\n"
             f"👤 <b>ስም:</b> {cbe_holder}\n\n"
             f"🏦 <b>አቢሲኒያ ባንክ (BOA):</b> <code>{boa_acc}</code>\n"

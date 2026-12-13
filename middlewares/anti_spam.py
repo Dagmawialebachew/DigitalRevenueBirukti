@@ -27,6 +27,7 @@ _ONE_SHOT_PREFIXES = (
     "level:",
     "commit_YES",
     "open_payment_page",
+    "promo_599:",
     "restart_flow",
     "resume_onboarding",
     "chk_days:",
