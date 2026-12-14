@@ -59,19 +59,19 @@ _PRODUCT_DETAILS_MAP = {
     ),
     "BF-M-MG-3X": (
         "👨 Male (Men)", "3 Days / Week", "💪 ጡንቻ ግንባታ",
-        "3-day lean hypertrophy split + progressive overload + calorie surplus guide",
+        "Lower Body, Upper Body & Full Body split + progressive overload + lean surplus",
     ),
     "BF-M-MG-4X": (
         "👨 Male (Men)", "4 Days / Week", "💪 ጡንቻ ግንባታ",
-        "Lower Body, Chest & Back, Shoulders & Arms, Full Body + 1-2 RIR tracking",
+        "4-day Upper/Lower split (Lower A, Upper A, Lower B, Upper B) + 1-2 RIR tracking",
     ),
     "BF-M-FL-3X": (
         "👨 Male (Men)", "3 Days / Week", "🔥 ቦርጭና ስብ መቀነስ",
-        "Preserve strength while cutting belly fat + cardio & Ethiopian food swaps",
+        "Lower Body, Upper Body & Full Body fat-loss split + cardio & Ethiopian food swaps",
     ),
     "BF-M-FL-4X": (
         "👨 Male (Men)", "4 Days / Week", "🔥 ቦርጭና ስብ መቀነስ",
-        "4-day shred protocol + lean calorie/protein targets + recovery tracking",
+        "4-day Upper/Lower shred split + lean calorie/protein targets + recovery tracking",
     ),
 }
 
