@@ -73,3 +73,66 @@ def get_admin_catalog_keyboard() -> InlineKeyboardMarkup:
     builder.button(text="🔙 Back to Dashboard", callback_data="adm_home")
     builder.adjust(1)
     return builder.as_markup()
+
+
+def get_broadcast_hub_keyboard(
+    unpaid_profiled_cnt: int,
+    unpaid_all_cnt: int,
+    paid_cnt: int,
+    all_cnt: int,
+) -> InlineKeyboardMarkup:
+    """Inline Global Broadcast hub for 599 flash promos and custom media/text broadcasts."""
+    builder = InlineKeyboardBuilder()
+    builder.button(
+        text=f"⚡ 599 ETB Flash Promo (24h → {unpaid_profiled_cnt})",
+        callback_data="adm_bc_promo_menu",
+        style="success",
+    )
+    builder.button(
+        text=f"🎯 Custom → Unpaid ({unpaid_all_cnt})",
+        callback_data="adm_bc_custom:unpaid_all",
+    )
+    builder.button(
+        text=f"💎 Custom → Paid Members ({paid_cnt})",
+        callback_data="adm_bc_custom:paid",
+    )
+    builder.button(
+        text=f"👥 Custom → All Users ({all_cnt})",
+        callback_data="adm_bc_custom:all",
+    )
+    builder.button(text="👁 Preview 599 Promo to Me", callback_data="adm_bc_promo_preview")
+    builder.button(text="🔙 Back to Dashboard", callback_data="adm_home")
+    builder.adjust(1, 2, 1, 1, 1)
+    return builder.as_markup()
+
+
+def get_broadcast_promo_confirm_keyboard(target_count: int) -> InlineKeyboardMarkup:
+    """Two-step confirmation before firing the 24h 599 ETB flash promo."""
+    builder = InlineKeyboardBuilder()
+    builder.button(
+        text=f"🚀 Confirm & Send 599 Promo ({target_count})",
+        callback_data="adm_bc_promo_launch",
+        style="success",
+    )
+    builder.button(text="👁 Preview to Me First", callback_data="adm_bc_promo_preview")
+    builder.button(text="❌ Cancel", callback_data="adm_bc_cancel", style="danger")
+    builder.adjust(1, 2)
+    return builder.as_markup()
+
+
+def get_broadcast_custom_confirm_keyboard(segment: str, target_count: int) -> InlineKeyboardMarkup:
+    """Confirmation buttons after previewing a custom broadcast message."""
+    builder = InlineKeyboardBuilder()
+    builder.button(
+        text=f"✅ Send Plain ({target_count})",
+        callback_data=f"adm_bc_send:{segment}:0",
+        style="success",
+    )
+    builder.button(
+        text=f"🔥 Send + Start Plan CTA ({target_count})",
+        callback_data=f"adm_bc_send:{segment}:1",
+        style="success",
+    )
+    builder.button(text="❌ Cancel", callback_data="adm_bc_cancel", style="danger")
+    builder.adjust(1, 1, 1)
+    return builder.as_markup()

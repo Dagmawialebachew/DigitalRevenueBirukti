@@ -8,11 +8,12 @@ from typing import Any, Dict, Optional, Set, Tuple
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
-from aiogram.types import InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from config import settings
 from database.db import db
+from keyboards.user_kb import get_offer_cta_keyboard
 
 logger = logging.getLogger("PROMO_599")
 
@@ -88,25 +89,26 @@ def build_promo_599_message(
 
         if state_code == "CHECKOUT_PITCHED":
             pause_line = (
-                "የመክፈያው ገጽ ጋር ደርሰሽ ግን ሳትከፍቺው ቀረሽ። ፍላጎት ስለሌለሽ እንዳልሆነ አውቃለሁ፣ "
-                "ብዙ ጊዜ የሚያቆመን መጀመሪያ ላይ ያለው ዋጋ ነው 😉"
+                "የመክፈያው ገጽ ጋር ደርሰሽ ግን ሳትከፍቺው ቀረሽ። ብዙ ጊዜ ወደ ኋላ የሚጎትተን "
+                "ፍላጎት ማጣት ሳይሆን \"ከሰኞ / ከአዲስ ዓመት እጀምራለሁ\" ማለት እና መጀመሪያ ላይ ያለው ዋጋ ነው 😉"
             )
         else:
             pause_line = (
-                "እስካሁን ግን ሳትጀምሪው ቀረሽ። ፍላጎት ስለሌለሽ እንዳልሆነ አውቃለሁ፣ "
-                "ብዙ ጊዜ የሚያቆመን መጀመሪያ ላይ ያለው ዋጋ ነው 😉"
+                "እስካሁን ግን ሳትጀምሪው ቀረሽ። ብዙ ጊዜ ወደ ኋላ የሚጎትተን "
+                "ፍላጎት ማጣት ሳይሆን \"ከሰኞ / ከአዲስ ዓመት እጀምራለሁ\" ማለት እና መጀመሪያ ላይ ያለው ዋጋ ነው 😉"
             )
 
         body = (
             f"{greeting}\n\n"
             f"{context_line}\n\n"
             f"{pause_line}\n\n"
-            f"ነገ ሰኞ ስለሆነ የከበደሽ ዋጋው ከሆነ ብዬ <b>ዛሬ ብቻ ከ <s>{regular_price} ብር</s> "
-            f"ወደ <code>{PROMO_PRICE_ETB} ብር</code> አውርጄልሻለሁ</b> ({savings} ብር ቅናሽ, በቀን ~10 ብር ብቻ) 🔥\n\n"
+            "ከ 2 ቀን በኋላ <b>2027</b> ስለሚገባ አዲሱን ዓመት በአዲስ ቅርጽ እንድትጀምሪ ብዬ "
+            f"<b>ለ 24 ሰዓት ብቻ ከ <s>{regular_price} ብር</s> ወደ <code>{PROMO_PRICE_ETB} ብር</code> "
+            f"አውርጄልሻለሁ</b> ({savings} ብር ቅናሽ, በቀን ~10 ብር ብቻ) 🔥\n\n"
             f"በዚሁ {PROMO_PRICE_ETB} ብር ሙሉ የ 8 ሳምንት PDF ፕላንሽን፣ ለእያንዳንዱ እንቅስቃሴ ቪዲዮ እና "
             "በሽሮና እንጀራ የተሰላ የአመጋገብ መመሪያ በአንድ ጊዜ ታገኚያለሽ ✨\n\n"
-            f"⚠️ <i>ይህ ቅናሽ ከ 24 ሰዓት በኋላ ሲዘጋ ወዲያውኑ ወደ {regular_price} ብር ይመለሳል። "
-            "ነገ ሰኞ በአዲስ እቅድ ለመጀመር ከታች ያለውን ቁልፍ ተጫኚ</i> 👇"
+            f"⚠️ <i>ይህ የዓመት መጨረሻ ቅናሽ ከ 24 ሰዓት በኋላ ሲዘጋ ወዲያውኑ ወደ {regular_price} ብር ይመለሳል። "
+            "አዲሱን ዓመት በግልጽ እቅድ ለመጀመር ከታች ያለውን ቁልፍ ተጫኚ</i> 👇"
         )
     else:
         greeting = f"ሰላም {first_name} ወንድሜ 👋 ብሩክቲ ነኝ።" if first_name else "ሰላም ወንድሜ 👋 ብሩክቲ ነኝ።"
@@ -120,25 +122,26 @@ def build_promo_599_message(
 
         if state_code == "CHECKOUT_PITCHED":
             pause_line = (
-                "የመክፈያው ገጽ ጋር ደርሰህ ግን ሳትከፍተው ቀረህ። ፍላጎት ስለሌለህ እንዳልሆነ አውቃለሁ፣ "
-                "ብዙ ጊዜ የሚያቆመን መጀመሪያ ላይ ያለው ዋጋ ነው 😉"
+                "የመክፈያው ገጽ ጋር ደርሰህ ግን ሳትከፍተው ቀረህ። ብዙ ጊዜ ወደ ኋላ የሚጎትተን "
+                "ፍላጎት ማጣት ሳይሆን \"ከሰኞ / ከአዲስ ዓመት እጀምራለሁ\" ማለት እና መጀመሪያ ላይ ያለው ዋጋ ነው 😉"
             )
         else:
             pause_line = (
-                "እስካሁን ግን ሳትጀምረው ቀረህ። ፍላጎት ስለሌለህ እንዳልሆነ አውቃለሁ፣ "
-                "ብዙ ጊዜ የሚያቆመን መጀመሪያ ላይ ያለው ዋጋ ነው 😉"
+                "እስካሁን ግን ሳትጀምረው ቀረህ። ብዙ ጊዜ ወደ ኋላ የሚጎትተን "
+                "ፍላጎት ማጣት ሳይሆን \"ከሰኞ / ከአዲስ ዓመት እጀምራለሁ\" ማለት እና መጀመሪያ ላይ ያለው ዋጋ ነው 😉"
             )
 
         body = (
             f"{greeting}\n\n"
             f"{context_line}\n\n"
             f"{pause_line}\n\n"
-            f"ነገ ሰኞ ስለሆነ የከበደህ ዋጋው ከሆነ ብዬ <b>ዛሬ ብቻ ከ <s>{regular_price} ብር</s> "
-            f"ወደ <code>{PROMO_PRICE_ETB} ብር</code> አውርጄልሃለሁ</b> ({savings} ብር ቅናሽ, በቀን ~10 ብር ብቻ) 🔥\n\n"
+            "ከ 2 ቀን በኋላ <b>2027</b> ስለሚገባ አዲሱን ዓመት በአዲስ ቅርጽ እንድትጀምር ብዬ "
+            f"<b>ለ 24 ሰዓት ብቻ ከ <s>{regular_price} ብር</s> ወደ <code>{PROMO_PRICE_ETB} ብር</code> "
+            f"አውርጄልሃለሁ</b> ({savings} ብር ቅናሽ, በቀን ~10 ብር ብቻ) 🔥\n\n"
             f"በዚሁ {PROMO_PRICE_ETB} ብር ሙሉ የ 8 ሳምንት PDF ፕላንህን፣ ለእያንዳንዱ እንቅስቃሴ ቪዲዮ እና "
             "በሽሮና እንጀራ የተሰላ የአመጋገብ መመሪያ በአንድ ጊዜ ታገኛለህ ✨\n\n"
-            f"⚠️ <i>ይህ ቅናሽ ከ 24 ሰዓት በኋላ ሲዘጋ ወዲያውኑ ወደ {regular_price} ብር ይመለሳል። "
-            "ነገ ሰኞ በአዲስ እቅድ ለመጀመር ከታች ያለውን ቁልፍ ተጫን</i> 👇"
+            f"⚠️ <i>ይህ የዓመት መጨረሻ ቅናሽ ከ 24 ሰዓት በኋላ ሲዘጋ ወዲያውኑ ወደ {regular_price} ብር ይመለሳል። "
+            "አዲሱን ዓመት በግልጽ እቅድ ለመጀመር ከታች ያለውን ቁልፍ ተጫን</i> 👇"
         )
 
     return body, build_promo_599_keyboard(expires_ts)
@@ -176,45 +179,108 @@ async def send_promo_preview_to_admin(
     return True, expiry
 
 
-async def broadcast_promo_599_to_unpaid(
-    bot: Bot,
-    expires_ts: Optional[int] = None,
+def filter_profiled_athletes(athletes: list[Dict[str, Any]]) -> list[Dict[str, Any]]:
+    """Keep only users who have selected gender and moved past initial START."""
+    return [
+        a for a in athletes
+        if (a.get("gender") in ("FEMALE", "MALE")) and (a.get("onboarding_state") or "START") != "START"
+    ]
+
+
+async def resolve_broadcast_targets(
+    segment: str = "unpaid_profiled",
     excluded_ids: Optional[Set[int]] = None,
-) -> Dict[str, Any]:
-    expiry = expires_ts or (int(time.time()) + PROMO_DURATION_SECONDS)
+) -> list[Dict[str, Any]]:
+    """Resolve target audience rows for a broadcast segment, excluding admins."""
     excluded = set(settings.admin_ids_list)
     if excluded_ids:
         excluded.update(excluded_ids)
 
-    targets = await db.get_unpaid_athletes(excluded_ids=excluded)
+    if segment == "unpaid_profiled":
+        return filter_profiled_athletes(await db.get_unpaid_athletes(excluded_ids=excluded))
+    if segment == "unpaid_all":
+        return await db.get_unpaid_athletes(excluded_ids=excluded)
+    if segment == "paid":
+        return await db.get_paid_athletes(excluded_ids=excluded)
+    if segment == "all":
+        return await db.get_all_real_athletes(excluded_ids=excluded)
+    raise ValueError(f"Unknown broadcast segment: {segment}")
+
+
+async def _run_paced_broadcast(targets: list[Dict[str, Any]], send_fn) -> Tuple[int, int]:
+    """Shared rate-limited sender with TelegramRetryAfter handling and blocked-user accounting."""
     sent = 0
     failed = 0
-
     for athlete in targets:
         uid = athlete["telegram_id"]
-        text, kb = build_promo_599_message(athlete, expiry)
         try:
-            await bot.send_message(uid, text, parse_mode="HTML", reply_markup=kb)
+            await send_fn(athlete)
             sent += 1
         except TelegramRetryAfter as retry_err:
             await asyncio.sleep(float(retry_err.retry_after) + 0.5)
             try:
-                await bot.send_message(uid, text, parse_mode="HTML", reply_markup=kb)
+                await send_fn(athlete)
                 sent += 1
             except Exception as err:
                 failed += 1
-                logger.warning("Promo retry failed for %s: %s", uid, err)
+                logger.warning("Broadcast retry failed for %s: %s", uid, err)
         except TelegramForbiddenError:
             failed += 1
-            logger.info("User %s blocked the bot before 599 promo.", uid)
+            logger.info("User %s blocked the bot before broadcast.", uid)
         except Exception as err:
             failed += 1
-            logger.warning("Failed sending 599 promo to %s: %s", uid, err)
+            logger.warning("Failed sending broadcast to %s: %s", uid, err)
         await asyncio.sleep(0.05)
+    return sent, failed
 
+
+async def broadcast_promo_599_to_unpaid(
+    bot: Bot,
+    expires_ts: Optional[int] = None,
+    excluded_ids: Optional[Set[int]] = None,
+    only_profiled: bool = True,
+) -> Dict[str, Any]:
+    expiry = expires_ts or (int(time.time()) + PROMO_DURATION_SECONDS)
+    segment = "unpaid_profiled" if only_profiled else "unpaid_all"
+    targets = await resolve_broadcast_targets(segment, excluded_ids=excluded_ids)
+
+    async def _send(athlete: Dict[str, Any]):
+        text, kb = build_promo_599_message(athlete, expiry)
+        await bot.send_message(athlete["telegram_id"], text, parse_mode="HTML", reply_markup=kb)
+
+    sent, failed = await _run_paced_broadcast(targets, _send)
     return {
         "target_count": len(targets),
         "sent": sent,
         "failed": failed,
         "expires_ts": expiry,
+    }
+
+
+async def broadcast_custom_to_segment(
+    bot: Bot,
+    from_chat_id: int,
+    message_id: int,
+    segment: str = "unpaid_profiled",
+    with_cta: bool = False,
+    excluded_ids: Optional[Set[int]] = None,
+) -> Dict[str, Any]:
+    """Copy an admin-composed message (text or any media) to the selected audience segment."""
+    targets = await resolve_broadcast_targets(segment, excluded_ids=excluded_ids)
+    cta_kb = get_offer_cta_keyboard(settings.DEFAULT_PRICE_ETB) if with_cta else None
+
+    async def _send(athlete: Dict[str, Any]):
+        await bot.copy_message(
+            chat_id=athlete["telegram_id"],
+            from_chat_id=from_chat_id,
+            message_id=message_id,
+            reply_markup=cta_kb,
+        )
+
+    sent, failed = await _run_paced_broadcast(targets, _send)
+    return {
+        "segment": segment,
+        "target_count": len(targets),
+        "sent": sent,
+        "failed": failed,
     }

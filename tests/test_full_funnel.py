@@ -739,6 +739,101 @@ def test_duplicate_payment_and_approval_guards():
     print("✅ Test 14: Duplicate pending-order reuse & duplicate admin-approval guard passed.")
 
 
+def test_global_broadcast_inline_and_option1():
+    from aiogram import F
+    from aiogram.types import Message
+    from config import settings
+    from handlers.admin import (
+        handle_admin_bc_custom_launch,
+        handle_admin_bc_custom_preview,
+        handle_admin_bc_promo_launch,
+        handle_admin_btn_broadcast,
+    )
+    from keyboards.admin_kb import (
+        get_broadcast_custom_confirm_keyboard,
+        get_broadcast_hub_keyboard,
+        get_broadcast_promo_confirm_keyboard,
+    )
+    from services.promo import build_promo_599_message, filter_profiled_athletes
+
+    # 1. Option 1 copy & START-user filter verification
+    import time
+    future_ts = int(time.time()) + 86400
+    txt, _ = build_promo_599_message(
+        {"full_name": "Meron", "gender": "FEMALE", "weight_kg": 60, "primary_goal": "BOOTY_CURVES"},
+        future_ts,
+    )
+    assert "2027" in txt and "ነገ ሰኞ" not in txt
+
+    filtered = filter_profiled_athletes([
+        {"telegram_id": 1, "gender": "FEMALE", "onboarding_state": "CHECKOUT_PITCHED"},
+        {"telegram_id": 2, "gender": None, "onboarding_state": "START"},
+        {"telegram_id": 3, "gender": "MALE", "onboarding_state": "START"},
+        {"telegram_id": 4, "gender": "MALE", "onboarding_state": "DIAGNOSTIC_READY"},
+    ])
+    assert [u["telegram_id"] for u in filtered] == [1, 4]
+
+    # 2. Verify ~F.text.startswith("/") allows photo messages (text=None) cleanly
+    photo_msg = MagicMock(spec=Message)
+    photo_msg.text = None
+    assert bool((~F.text.startswith("/")).resolve(photo_msg)) is True
+    cmd_msg = MagicMock(spec=Message)
+    cmd_msg.text = "/cancel"
+    assert bool((~F.text.startswith("/")).resolve(cmd_msg)) is False
+
+    # 3. Verify inline keyboards & handlers
+    hub_kb = get_broadcast_hub_keyboard(99, 102, 9, 111)
+    assert hub_kb.inline_keyboard[0][0].callback_data == "adm_bc_promo_menu"
+    assert hub_kb.inline_keyboard[1][0].callback_data == "adm_bc_custom:unpaid_all"
+    assert get_broadcast_promo_confirm_keyboard(99).inline_keyboard[0][0].callback_data == "adm_bc_promo_launch"
+    assert get_broadcast_custom_confirm_keyboard("paid", 9).inline_keyboard[1][0].callback_data == "adm_bc_send:paid:1"
+
+    async def _run():
+        admin_id = settings.admin_ids_list[0] if settings.admin_ids_list else 1131741322
+        state = MagicMock()
+        state.clear = AsyncMock()
+        state.get_data = AsyncMock(return_value={"bc_segment": "paid", "bc_chat_id": admin_id, "bc_message_id": 77})
+        state.update_data = AsyncMock()
+
+        msg = MagicMock()
+        msg.from_user = MagicMock(id=admin_id)
+        msg.chat = MagicMock(id=admin_id)
+        msg.message_id = 77
+        msg.answer = AsyncMock()
+
+        bot = MagicMock()
+        bot.copy_message = AsyncMock()
+
+        with patch("handlers.admin.resolve_broadcast_targets", new_callable=AsyncMock, return_value=[{"telegram_id": 501}]), \
+             patch("handlers.admin.broadcast_promo_599_to_unpaid", new_callable=AsyncMock, return_value={"target_count": 99, "sent": 95, "failed": 4, "expires_ts": future_ts}) as promo_bc, \
+             patch("handlers.admin.broadcast_custom_to_segment", new_callable=AsyncMock, return_value={"segment": "paid", "target_count": 9, "sent": 9, "failed": 0}) as custom_bc:
+            await handle_admin_btn_broadcast(msg, state)
+            state.clear.assert_awaited_once()
+            assert "GLOBAL BROADCAST HUB" in msg.answer.call_args[0][0]
+
+            await handle_admin_bc_custom_preview(msg, state, bot)
+            bot.copy_message.assert_awaited_once()
+            assert "BROADCAST PREVIEW" in msg.answer.call_args[0][0]
+
+            cb = MagicMock()
+            cb.from_user = MagicMock(id=admin_id)
+            cb.data = "adm_bc_promo_launch"
+            cb.answer = AsyncMock()
+            cb.message = MagicMock()
+            cb.message.edit_text = AsyncMock()
+            await handle_admin_bc_promo_launch(cb, bot)
+            promo_bc.assert_awaited_once_with(bot, only_profiled=True)
+            assert "Delivered: <code>95</code>" in cb.message.edit_text.call_args[0][0]
+
+            cb.data = "adm_bc_send:paid:1"
+            await handle_admin_bc_custom_launch(cb, state, bot)
+            custom_bc.assert_awaited_once_with(bot, from_chat_id=admin_id, message_id=77, segment="paid", with_cta=True)
+            assert "CUSTOM BROADCAST COMPLETED" in cb.message.edit_text.call_args[0][0]
+
+    asyncio.run(_run())
+    print("✅ Test 15: Global Broadcast inline hub & Option 1 promo flow passed.")
+
+
 if __name__ == "__main__":
     print("Running Full Funnel & Optimization Integration Tests...")
     test_onboarding_extraction()
@@ -757,4 +852,5 @@ if __name__ == "__main__":
     test_booty_auto_skip_and_catalog_routing()
     test_promo_599_flow()
     test_duplicate_payment_and_approval_guards()
-    print("\n🎉 ALL 16 INTEGRATION SUITES PASSED CLEANLY!")
+    test_global_broadcast_inline_and_option1()
+    print("\n🎉 ALL 17 INTEGRATION SUITES PASSED CLEANLY!")

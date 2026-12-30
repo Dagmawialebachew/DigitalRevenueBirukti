@@ -18,10 +18,19 @@ from services.payout_engine import (
     settle_unsettled_payouts,
 )
 from services.deliverer import deliver_workout_program
+from services.promo import (
+    broadcast_custom_to_segment,
+    broadcast_promo_599_to_unpaid,
+    resolve_broadcast_targets,
+    send_promo_preview_to_admin,
+)
 from keyboards.admin_kb import (
     get_admin_home_keyboard,
     get_admin_reply_menu,
     get_admin_review_keyboard,
+    get_broadcast_custom_confirm_keyboard,
+    get_broadcast_hub_keyboard,
+    get_broadcast_promo_confirm_keyboard,
     get_pending_queue_markup,
 )
 from keyboards.user_kb import get_support_keyboard
@@ -78,6 +87,10 @@ _PRODUCT_DETAILS_MAP = {
 
 class AdminReplyFSM(StatesGroup):
     awaiting_reply = State()
+
+
+class AdminBroadcastFSM(StatesGroup):
+    awaiting_message = State()
 
 
 def is_admin(user_id: int) -> bool:
@@ -397,13 +410,205 @@ async def callback_products_list(callback: CallbackQuery):
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=_build_products_inline_keyboard(rows))
 
 
-@router.message(F.text == "📢 Global Broadcast", F.from_user.id.in_(settings.admin_ids_list))
-async def handle_admin_btn_broadcast(message: Message):
-    await message.answer(
-        "🚧 <b>Global Broadcast</b> is coming soon!",
-        parse_mode="HTML",
-        reply_markup=get_admin_reply_menu(),
+_BROADCAST_SEGMENT_LABELS = {
+    "unpaid_profiled": "🎯 Profiled Unpaid Users",
+    "unpaid_all": "🎯 All Unpaid Users",
+    "paid": "💎 Paid Members",
+    "all": "👥 All Registered Users",
+}
+
+
+async def _render_broadcast_hub():
+    """Fetch live segment counts and build the Global Broadcast inline hub."""
+    unpaid_profiled, unpaid_all, paid, all_users = await _fetch_broadcast_counts()
+    text = (
+        "📢 <b>GLOBAL BROADCAST HUB</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"• 🎯 <b>Unpaid (Profiled):</b> <code>{unpaid_profiled}</code>\n"
+        f"• ⏳ <b>Unpaid (All):</b> <code>{unpaid_all}</code>\n"
+        f"• 💎 <b>Paid Members:</b> <code>{paid}</code>\n"
+        f"• 👥 <b>Total Real Users:</b> <code>{all_users}</code>\n\n"
+        "Choose a flash promo or compose a custom text/media broadcast below 👇"
     )
+    kb = get_broadcast_hub_keyboard(unpaid_profiled, unpaid_all, paid, all_users)
+    return text, kb
+
+
+async def _fetch_broadcast_counts():
+    unpaid_profiled = len(await resolve_broadcast_targets("unpaid_profiled"))
+    unpaid_all = len(await resolve_broadcast_targets("unpaid_all"))
+    paid = len(await resolve_broadcast_targets("paid"))
+    all_users = len(await resolve_broadcast_targets("all"))
+    return unpaid_profiled, unpaid_all, paid, all_users
+
+
+@router.message(F.text == "📢 Global Broadcast", F.from_user.id.in_(settings.admin_ids_list))
+async def handle_admin_btn_broadcast(message: Message, state: FSMContext):
+    await state.clear()
+    text, kb = await _render_broadcast_hub()
+    await message.answer(text, parse_mode="HTML", reply_markup=kb)
+
+
+@router.callback_query(F.data == "adm_bc_promo_preview")
+async def handle_admin_bc_promo_preview(callback: CallbackQuery, bot: Bot):
+    if not is_admin(callback.from_user.id):
+        await safe_answer(callback, "Unauthorized.", show_alert=True)
+        return
+    await safe_answer(callback, "Sending preview...")
+    await send_promo_preview_to_admin(bot, callback.from_user.id)
+
+
+@router.callback_query(F.data == "adm_bc_promo_menu")
+async def handle_admin_bc_promo_menu(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await safe_answer(callback, "Unauthorized.", show_alert=True)
+        return
+    await safe_answer(callback)
+    targets = await resolve_broadcast_targets("unpaid_profiled")
+    fem = sum(1 for t in targets if t.get("gender") == "FEMALE")
+    mal = sum(1 for t in targets if t.get("gender") == "MALE")
+    text = (
+        "⚡ <b>599 ETB FLASH PROMO (24H)</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"🎯 <b>Target Audience:</b> <code>{len(targets)}</code> profiled unpaid users\n"
+        f"• 👩 Female: <code>{fem}</code> | 👨 Male: <code>{mal}</code>\n\n"
+        "Sends Coach Birukti's personalized 599 ETB 24-hour flash offer with one-tap unlock.\n"
+        "Preview it yourself first or confirm to launch 👇"
+    )
+    await callback.message.edit_text(
+        text,
+        parse_mode="HTML",
+        reply_markup=get_broadcast_promo_confirm_keyboard(len(targets)),
+    )
+
+
+@router.callback_query(F.data == "adm_bc_promo_launch")
+async def handle_admin_bc_promo_launch(callback: CallbackQuery, bot: Bot):
+    if not is_admin(callback.from_user.id):
+        await safe_answer(callback, "Unauthorized.", show_alert=True)
+        return
+    await safe_answer(callback, "Launching 599 ETB broadcast...")
+    await callback.message.edit_text(
+        "🚀 <b>Broadcasting 599 ETB 24h Flash Promo...</b>\n"
+        "<i>Sending paced messages now, please wait...</i>",
+        parse_mode="HTML",
+    )
+    res = await broadcast_promo_599_to_unpaid(bot, only_profiled=True)
+    report = (
+        "✅ <b>599 ETB FLASH PROMO COMPLETED!</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"• 🎯 Targeted: <code>{res['target_count']}</code>\n"
+        f"• 📩 Delivered: <code>{res['sent']}</code>\n"
+        f"• ⚠️ Blocked / Failed: <code>{res['failed']}</code>"
+    )
+    await callback.message.edit_text(report, parse_mode="HTML", reply_markup=get_admin_home_keyboard())
+
+
+@router.callback_query(F.data.startswith("adm_bc_custom:"))
+async def handle_admin_bc_custom_start(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await safe_answer(callback, "Unauthorized.", show_alert=True)
+        return
+    await safe_answer(callback)
+    segment = callback.data.split(":", 1)[1]
+    targets = await resolve_broadcast_targets(segment)
+    label = _BROADCAST_SEGMENT_LABELS.get(segment, segment)
+
+    await state.set_state(AdminBroadcastFSM.awaiting_message)
+    await state.update_data(bc_segment=segment)
+
+    kb = InlineKeyboardBuilder()
+    kb.button(text="❌ Cancel", callback_data="adm_bc_cancel", style="danger")
+    await callback.message.edit_text(
+        f"✍️ <b>CUSTOM BROADCAST</b>\n"
+        f"🎯 <b>Target:</b> {label} (<code>{len(targets)}</code> users)\n\n"
+        "Send or forward the <b>text, photo, video, voice, or document</b> below.\n"
+        "I will show you a preview before sending anything (or tap Cancel / /cancel).",
+        parse_mode="HTML",
+        reply_markup=kb.as_markup(),
+    )
+
+
+@router.message(
+    AdminBroadcastFSM.awaiting_message,
+    ~F.text.in_({"⏳ Pending Payment", "📢 Global Broadcast", "📦 Products"}),
+    ~F.text.startswith("/"),
+)
+async def handle_admin_bc_custom_preview(message: Message, state: FSMContext, bot: Bot):
+    if not is_admin(message.from_user.id):
+        return
+    data = await state.get_data()
+    segment = data.get("bc_segment") or "unpaid_all"
+    targets = await resolve_broadcast_targets(segment)
+    await state.update_data(bc_chat_id=message.chat.id, bc_message_id=message.message_id)
+
+    await bot.copy_message(
+        chat_id=message.chat.id,
+        from_chat_id=message.chat.id,
+        message_id=message.message_id,
+    )
+    label = _BROADCAST_SEGMENT_LABELS.get(segment, segment)
+    await message.answer(
+        f"👁 <b>BROADCAST PREVIEW ABOVE</b>\n"
+        f"🎯 <b>Audience:</b> {label} (<code>{len(targets)}</code> users)\n\n"
+        "Confirm whether to send as-is or attach the <b>🔥 8-ሳምንቱን ልጀምር</b> button:",
+        parse_mode="HTML",
+        reply_markup=get_broadcast_custom_confirm_keyboard(segment, len(targets)),
+    )
+
+
+@router.callback_query(F.data.startswith("adm_bc_send:"))
+async def handle_admin_bc_custom_launch(callback: CallbackQuery, state: FSMContext, bot: Bot):
+    if not is_admin(callback.from_user.id):
+        await safe_answer(callback, "Unauthorized.", show_alert=True)
+        return
+
+    parts = callback.data.split(":")
+    segment = parts[1] if len(parts) > 1 else "unpaid_all"
+    with_cta = len(parts) > 2 and parts[2] == "1"
+
+    data = await state.get_data()
+    from_chat_id = data.get("bc_chat_id")
+    message_id = data.get("bc_message_id")
+    await state.clear()
+
+    if not from_chat_id or not message_id:
+        await safe_answer(callback, "Draft expired. Open Global Broadcast again.", show_alert=True)
+        return
+
+    await safe_answer(callback, "Sending broadcast...")
+    await callback.message.edit_text(
+        "🚀 <b>Sending Custom Broadcast...</b>\n<i>Delivering safely across users, please wait...</i>",
+        parse_mode="HTML",
+    )
+    res = await broadcast_custom_to_segment(
+        bot,
+        from_chat_id=int(from_chat_id),
+        message_id=int(message_id),
+        segment=segment,
+        with_cta=with_cta,
+    )
+    label = _BROADCAST_SEGMENT_LABELS.get(segment, segment)
+    report = (
+        "✅ <b>CUSTOM BROADCAST COMPLETED!</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"• 🎯 Audience: {label}\n"
+        f"• 👥 Targeted: <code>{res['target_count']}</code>\n"
+        f"• 📩 Delivered: <code>{res['sent']}</code>\n"
+        f"• ⚠️ Blocked / Failed: <code>{res['failed']}</code>"
+    )
+    await callback.message.edit_text(report, parse_mode="HTML", reply_markup=get_admin_home_keyboard())
+
+
+@router.callback_query(F.data == "adm_bc_cancel")
+async def handle_admin_bc_cancel(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await safe_answer(callback, "Unauthorized.", show_alert=True)
+        return
+    await state.clear()
+    await safe_answer(callback, "Cancelled")
+    text, kb = await _render_broadcast_hub()
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
 
 
 # ---------------------------------------------------------

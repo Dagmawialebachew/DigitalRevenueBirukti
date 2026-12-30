@@ -404,7 +404,7 @@ class Database:
         return order_id
 
     async def get_unpaid_athletes(self, excluded_ids: Optional[set[int]] = None) -> List[Dict[str, Any]]:
-        """Return all registered users with no VERIFIED or DELIVERED order."""
+        """Return all registered users with no APPROVED, VERIFIED, or DELIVERED order."""
         excluded = sorted(excluded_ids or ())
         query = """
         SELECT a.*
@@ -412,9 +412,40 @@ class Database:
         WHERE NOT EXISTS (
             SELECT 1 FROM orders o
             WHERE o.athlete_id = a.telegram_id
-              AND o.status IN ('VERIFIED', 'DELIVERED')
+              AND o.status IN ('APPROVED', 'VERIFIED', 'DELIVERED')
         )
         AND NOT (a.telegram_id = ANY($1::bigint[]))
+        ORDER BY a.created_at ASC;
+        """
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(query, excluded)
+            return [dict(r) for r in rows]
+
+    async def get_paid_athletes(self, excluded_ids: Optional[set[int]] = None) -> List[Dict[str, Any]]:
+        """Return all registered users with at least one APPROVED, VERIFIED, or DELIVERED order."""
+        excluded = sorted(excluded_ids or ())
+        query = """
+        SELECT a.*
+        FROM athletes a
+        WHERE EXISTS (
+            SELECT 1 FROM orders o
+            WHERE o.athlete_id = a.telegram_id
+              AND o.status IN ('APPROVED', 'VERIFIED', 'DELIVERED')
+        )
+        AND NOT (a.telegram_id = ANY($1::bigint[]))
+        ORDER BY a.created_at ASC;
+        """
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(query, excluded)
+            return [dict(r) for r in rows]
+
+    async def get_all_real_athletes(self, excluded_ids: Optional[set[int]] = None) -> List[Dict[str, Any]]:
+        """Return all registered non-admin users."""
+        excluded = sorted(excluded_ids or ())
+        query = """
+        SELECT a.*
+        FROM athletes a
+        WHERE NOT (a.telegram_id = ANY($1::bigint[]))
         ORDER BY a.created_at ASC;
         """
         async with self.pool.acquire() as conn:
